@@ -636,23 +636,39 @@ class PayrollController extends Controller
             // ── Deductions ────────────────────────────────────────────────
             $lateDeduction = ($metrics['late_minutes'] / 60) * $hourlyRate;
             $undertimeDeduction = $metrics['undertime_deduction'] + (($requestUndertimeMinutes / 60) * $hourlyRate);
-            $absentDeduction = $metrics['absent_days'] * $dailyRate;
+            // Daily gross is only days worked, so an Absent line would dock the same day twice.
+            $absentDeduction = $isDaily ? 0.0 : $metrics['absent_days'] * $dailyRate;
             // Attendance half-day is a status mark; hours already dock via undertime.
             // Only employee-filed half-day requests with no log still use this lump.
             $halfDayDeduction = $requestHalfDayDeduction;
 
             // Gov't mandatory contributions — applied every cutoff
             // (HR deducts these on every payslip, not just end-of-month)
-            $stamp = $isDaily
-                ? StatutoryStamp::forDaily(
+            $clockwork = $isDaily && (bool) $employee->clockwork_contributions;
+            if ($clockwork) {
+                $thisOrdinary = max(0, $daysWorkedCount * $dailyRate - $lateDeduction - $undertimeDeduction)
+                    + ($metrics['rest_day_pay'] / PayrollService::REST_DAY_RATE);
+                $philhealthEe = PayrollService::dailyPhilhealthEe(
+                    $start,
+                    $end,
+                    round($thisOrdinary, 2),
+                    $employee->id,
+                    $frequency,
+                );
+                $stamp = StatutoryStamp::forDaily(
                     $daysWorkedCount,
                     $dailyRate,
                     $lateDeduction,
                     $undertimeDeduction,
                     $metrics['rest_day_pay'],
                     $periods,
-                )
-                : StatutoryStamp::forMonthlySalary($baseSalary, $periods);
+                    $philhealthEe,
+                );
+            } elseif ($isDaily) {
+                $stamp = StatutoryStamp::forDailyBenefits($undeclaredSalary, $periods);
+            } else {
+                $stamp = StatutoryStamp::forMonthlySalary($baseSalary, $periods);
+            }
             $shares = $stamp->shares();
             $sss = $shares->sss;
             $philhealth = $shares->philhealth;
@@ -719,6 +735,7 @@ class PayrollController extends Controller
                 'net_pay' => round($finalNet, 2),
                 'status' => 'draft',
                 'use_undeclared' => false,
+                'clockwork_contributions' => $clockwork,
                 'processed_at' => \App\Helpers\SystemClock::now(),
             ]);
 
@@ -1060,10 +1077,10 @@ class PayrollController extends Controller
         $deductions['Undertime'] = round($newUndertimeDeduction, 2);
         $deductions['Late'] = round($newLateDeduction, 2);
         
-        if ($newAbsentDeduction > 0) {
-            $deductions['Absent'] = round($newAbsentDeduction, 2);
-        } else {
+        if ($isDaily || $newAbsentDeduction <= 0) {
             unset($deductions['Absent']);
+        } else {
+            $deductions['Absent'] = round($newAbsentDeduction, 2);
         }
 
         if ($newHalfDayDeduction > 0) {

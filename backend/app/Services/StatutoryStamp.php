@@ -23,12 +23,18 @@ final class StatutoryStamp
 
     public const PAGIBIG_EE_LABEL = 'Pag-IBIG EE Contribution';
 
+    public const DAILY_PHILHEALTH_FIRST_HALF = 250.0;
+
     private function __construct(
         private readonly float $basisPesos,
         private readonly EmployeeShares $shareLines,
     ) {
     }
 
+    /**
+     * @param  float|null  $philhealthEe  When set, SSS and Pag-IBIG still use this cutoff's
+     *                                    ordinary pay; PhilHealth uses this amount instead.
+     */
     public static function forDaily(
         int $daysWorked,
         float $dailyRate,
@@ -36,6 +42,7 @@ final class StatutoryStamp
         float $undertimePesos,
         float $restDayPay,
         int $periods,
+        ?float $philhealthEe = null,
     ): self {
         self::assertNonNegative('daysWorked', $daysWorked);
         self::assertNonNegative('dailyRate', $dailyRate);
@@ -43,11 +50,14 @@ final class StatutoryStamp
         self::assertNonNegative('undertimePesos', $undertimePesos);
         self::assertNonNegative('restDayPay', $restDayPay);
         self::assertPeriods($periods);
+        if ($philhealthEe !== null) {
+            self::assertNonNegative('philhealthEe', $philhealthEe);
+        }
 
         $ordinary = max(0, $daysWorked * $dailyRate - $latePesos - $undertimePesos)
             + ($restDayPay / PayrollService::REST_DAY_RATE);
 
-        return self::issue(round($ordinary * $periods, 2), $periods);
+        return self::issueDaily(round($ordinary, 2), $philhealthEe);
     }
 
     public static function forMonthlySalary(float $baseSalary, int $periods): self
@@ -55,6 +65,18 @@ final class StatutoryStamp
         self::assertPeriods($periods);
 
         return self::issue($baseSalary, $periods);
+    }
+
+    /**
+     * Legacy daily path: SSS / PhilHealth / Pag-IBIG follow Benefits (undeclared_salary),
+     * split across pay periods — not days worked.
+     */
+    public static function forDailyBenefits(float $undeclaredSalary, int $periods): self
+    {
+        self::assertNonNegative('undeclaredSalary', $undeclaredSalary);
+        self::assertPeriods($periods);
+
+        return self::issue(round($undeclaredSalary, 2), $periods);
     }
 
     public function basisPesos(): float
@@ -109,6 +131,15 @@ final class StatutoryStamp
             PayrollService::calculateSSS($basisPesos, $periods),
             PayrollService::calculatePhilHealth($basisPesos, $periods),
             PayrollService::calculatePagIBIG($basisPesos, $periods),
+        ));
+    }
+
+    private static function issueDaily(float $basisPesos, ?float $philhealthEe): self
+    {
+        return new self($basisPesos, new EmployeeShares(
+            PayrollService::calculateSSS($basisPesos, 1),
+            $philhealthEe ?? PayrollService::calculatePhilHealth($basisPesos, 1),
+            PayrollService::calculatePagIBIG($basisPesos, 1),
         ));
     }
 

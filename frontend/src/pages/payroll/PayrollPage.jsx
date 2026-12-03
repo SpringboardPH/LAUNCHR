@@ -62,14 +62,16 @@ function splitDeductionLines(deductions) {
   return { others }
 }
 
-function employerShares(basis, periods, adminSettings) {
+function employerShares(basis, periods, adminSettings, philhealthEe = null) {
   const zeros = { sssER: 0, phicER: 0, hdmfER: 0, totalER: 0 }
-  if (basis === null || basis === undefined || basis === '') return zeros
   const amount = Number(basis)
-  if (!Number.isFinite(amount) || amount <= 0) return zeros
+  const hasBasis = basis !== null && basis !== undefined && basis !== '' && Number.isFinite(amount) && amount > 0
+  const hasPhOverride = philhealthEe !== null && philhealthEe !== undefined && Number.isFinite(Number(philhealthEe))
+  if (!hasBasis && !hasPhOverride) return zeros
 
   let sssER = 0
-  if (adminSettings && Array.isArray(adminSettings)) {
+  let hdmfER = 0
+  if (hasBasis && adminSettings && Array.isArray(adminSettings)) {
     const sssSetting = adminSettings.find(s => s.key === 'sss_contribution_table')
 
     if (sssSetting && sssSetting.value) {
@@ -92,16 +94,22 @@ function employerShares(basis, periods, adminSettings) {
   }
 
   let phicER = 0
-  if (amount < 10000) {
-    phicER = (500 * 0.5) / periods
-  } else if (amount > 100000) {
-    phicER = (5000 * 0.5) / periods
-  } else {
-    phicER = ((amount * 0.05) * 0.5) / periods
+  if (hasPhOverride) {
+    phicER = Number(philhealthEe)
+  } else if (hasBasis) {
+    if (amount < 10000) {
+      phicER = (500 * 0.5) / periods
+    } else if (amount > 100000) {
+      phicER = (5000 * 0.5) / periods
+    } else {
+      phicER = ((amount * 0.05) * 0.5) / periods
+    }
   }
 
-  const pagibigBase = Math.min(amount, 10000)
-  const hdmfER = (pagibigBase * 0.02) / periods
+  if (hasBasis) {
+    const pagibigBase = Math.min(amount, 10000)
+    hdmfER = (pagibigBase * 0.02) / periods
+  }
 
   return {
     sssER: Number(sssER.toFixed(2)),
@@ -444,13 +452,18 @@ export default function PayrollPage() {
           next.deductions.push({ label: 'Undertime', amount: utAmount })
         }
 
-        // Absent
+        // Daily gross is only days worked. An Absent line would dock that day twice.
+        const dailyEmployee = next.employee?.rate_type === 'daily'
         let absentItem = next.deductions.find(d => d.label === 'Absent')
-        const absentAmount = Math.round(Number(next.absent_days || 0) * currentDRate * 100) / 100
-        if (absentItem && (field !== 'amount' || type !== 'deductions' || next.deductions[index].label !== 'Absent')) {
-          absentItem.amount = absentAmount
-        } else if (!absentItem && absentAmount > 0) {
-          next.deductions.push({ label: 'Absent', amount: absentAmount })
+        if (dailyEmployee) {
+          next.deductions = next.deductions.filter(d => d.label !== 'Absent')
+        } else {
+          const absentAmount = Math.round(Number(next.absent_days || 0) * currentDRate * 100) / 100
+          if (absentItem && (field !== 'amount' || type !== 'deductions' || next.deductions[index].label !== 'Absent')) {
+            absentItem.amount = absentAmount
+          } else if (!absentItem && absentAmount > 0) {
+            next.deductions.push({ label: 'Absent', amount: absentAmount })
+          }
         }
 
         // Half Day
@@ -1061,10 +1074,30 @@ export default function PayrollPage() {
     return item ? Number(item.amount) : 0
   }
   
+  const isDailyEmployee = selectedPayroll?.employee?.rate_type === 'daily'
+  const isClockworkPayroll = Boolean(selectedPayroll?.clockwork_contributions)
+  const sharePeriods = isClockworkPayroll ? 1 : payPeriods
+  const dailyPhilhealthEe = isClockworkPayroll
+    ? (() => {
+        const dList = isEditing && editForm
+          ? editForm.deductions
+          : (Array.isArray(selectedPayroll?.deductions)
+            ? selectedPayroll.deductions
+            : Object.entries(selectedPayroll?.deductions || {}).map(([k, v]) => ({ label: k, amount: v })))
+        const item = (dList || []).find(d => d.label === 'PhilHealth EE Contribution')
+        return item ? Number(item.amount) : 0
+      })()
+    : null
+  const employerShareBasis = isClockworkPayroll
+    ? (selectedPayroll?.contribution_basis ?? null)
+    : (isDailyEmployee
+      ? (selectedPayroll?.contribution_basis ?? selectedPayroll?.undeclared_salary ?? null)
+      : (selectedPayroll?.contribution_basis ?? null))
   const { sssER, phicER, hdmfER, totalER } = employerShares(
-    selectedPayroll?.contribution_basis ?? null,
-    payPeriods,
+    employerShareBasis,
+    sharePeriods,
     adminSettings,
+    dailyPhilhealthEe,
   )
 
   const totals = useMemo(() => {
@@ -1506,7 +1539,9 @@ export default function PayrollPage() {
                       <option value="">+ Add Item</option>
                       <option value="Late">Late</option>
                       <option value="Undertime">Undertime</option>
-                      <option value="Absent">Absent</option>
+                      {selectedPayroll.employee?.rate_type !== 'daily' && (
+                        <option value="Absent">Absent</option>
+                      )}
                       <option value="Half Day">Half Day</option>
                       <option value="SSS Loan">SSS Loan</option>
                       <option value="Pag-IBIG Loan">Pag-IBIG Loan</option>
@@ -1575,7 +1610,7 @@ export default function PayrollPage() {
                   { label: 'Overtime', value: isEditing ? editForm.overtime_hours : selectedPayroll.overtime_hours, suffix: 'h', key: 'overtime_hours' },
                   { label: 'Late', value: isEditing ? editForm.late_minutes : selectedPayroll.late_minutes, suffix: 'm', key: 'late_minutes' },
                   { label: 'Undertime', value: isEditing ? editForm.undertime_minutes : selectedPayroll.undertime_minutes, suffix: 'm', key: 'undertime_minutes' },
-                ].map(m => (
+                ].filter(m => m.key !== 'absent_days' || selectedPayroll.employee?.rate_type !== 'daily').map(m => (
                   <div key={m.label}>
                     <p className="text-[10px] text-gray-400 font-medium">{m.label}</p>
                     {isEditing ? (
@@ -1650,15 +1685,15 @@ export default function PayrollPage() {
                         <span className="text-gray-500">Base Salary</span>
                         <span className="font-bold text-gray-700">₱{Number(selectedPayroll.base_salary).toLocaleString()}</span>
                       </div>
-                      {selectedPayroll.employee.rate_type === 'daily' ? (
+                      {selectedPayroll.clockwork_contributions ? (
                         <div className="flex justify-between text-xs">
                           <span className="text-gray-500">Contribution basis</span>
                           <span className="font-bold text-blue-700">₱{Number(selectedPayroll.contribution_basis || 0).toLocaleString()}</span>
                         </div>
-                      ) : selectedPayroll.undeclared_salary ? (
+                      ) : (selectedPayroll.undeclared_salary || (isDailyEmployee && selectedPayroll.contribution_basis)) ? (
                         <div className="flex justify-between text-xs">
                           <span className="text-gray-500">Benefits</span>
-                          <span className="font-bold text-blue-700">₱{Number(selectedPayroll.undeclared_salary).toLocaleString()}</span>
+                          <span className="font-bold text-blue-700">₱{Number(selectedPayroll.undeclared_salary || selectedPayroll.contribution_basis || 0).toLocaleString()}</span>
                         </div>
                       ) : null}
                       <div className="flex justify-between text-xs pt-1 border-t border-gray-100">

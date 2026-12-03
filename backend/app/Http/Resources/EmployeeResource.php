@@ -37,6 +37,7 @@ class EmployeeResource extends JsonResource
             'tin_number' => $this->tin_number,
             'group' => $this->group,
             'geo_tracking_enabled' => (bool) $this->geo_tracking_enabled,
+            'clockwork_contributions' => (bool) $this->clockwork_contributions,
             'user' => [
                 'id' => $this->user?->id,
                 'role' => $this->user?->role,

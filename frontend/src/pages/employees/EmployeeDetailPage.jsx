@@ -97,9 +97,12 @@ export default function EmployeeDetailPage() {
               { icon: Briefcase,label: 'Department',      value: emp.department },
               { icon: Calendar, label: 'Hire date',       value: format(new Date(emp.hire_date), 'MMM dd, yyyy') },
               { icon: Briefcase,label: 'Salary',          value: `₱${Number(emp.salary).toLocaleString()} (${emp.rate_type})` },
-              ...(emp.rate_type === 'daily' ? [] : [
+              ...(emp.rate_type === 'daily' ? [
+                { icon: Briefcase, label: 'Clockwork contributions', value: emp.clockwork_contributions ? 'On' : 'Off' },
+              ] : []),
+              ...(emp.rate_type === 'monthly' || (emp.rate_type === 'daily' && !emp.clockwork_contributions) ? [
                 { icon: Briefcase,label: 'Benefits (Salary + Optional)',value: emp.undeclared_salary ? `₱${Number(emp.undeclared_salary).toLocaleString()}` : '—' },
-              ]),
+              ] : []),
               { icon: CreditCard,label: 'Bank Account',    value: emp.bank_account_number || '—' },
               { icon: ClipboardList, label: 'SSS Number',  value: emp.sss_number || '—' },
               { icon: ClipboardList, label: 'PhilHealth',   value: emp.philhealth_number || '—' },
