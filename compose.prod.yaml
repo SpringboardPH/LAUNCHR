@@ -1,11 +1,5 @@
 services:
-  web:
-    build:
-      context: .
-      dockerfile: docker/nginx/Dockerfile
-    image: launchr-web:prod
-
-  php:
+  migrate:
     build:
       context: .
       dockerfile: docker/php/Dockerfile
@@ -15,8 +9,34 @@ services:
       RUN_MIGRATIONS: "true"
       APP_ENV: ${APP_ENV:-production}
       APP_DEBUG: ${APP_DEBUG:-false}
+    command: ["true"]
+    restart: "no"
     volumes:
       - php_storage:/var/www/backend/storage
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/nginx/Dockerfile
+    image: launchr-web:prod
+    restart: unless-stopped
+
+  php:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+      target: prod
+    image: launchr-php:prod
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      RUN_MIGRATIONS: "false"
+    restart: unless-stopped
+    volumes:
+      - php_storage:/var/www/backend/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
   queue:
     build:
@@ -28,8 +48,14 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-production}
       APP_DEBUG: ${APP_DEBUG:-false}
+    restart: unless-stopped
     volumes:
       - php_storage:/var/www/backend/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      php:
+        condition: service_healthy
 
   scheduler:
     build:
@@ -41,8 +67,14 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-production}
       APP_DEBUG: ${APP_DEBUG:-false}
+    restart: unless-stopped
     volumes:
       - php_storage:/var/www/backend/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      php:
+        condition: service_healthy
 
 volumes:
   php_storage:
