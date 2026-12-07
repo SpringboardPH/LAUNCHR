@@ -321,7 +321,7 @@ class HolidayAttendanceRewriteTest extends TestCase
         $payroll = Payroll::where('employee_id', $employee->id)->sole();
         $this->assertEquals(0, $payroll->days_worked);
         $deductions = is_array($payroll->deductions) ? $payroll->deductions : [];
-        $this->assertEquals(1000.00, (float) ($deductions['Absent'] ?? 0));
+        $this->assertArrayNotHasKey('Absent', $deductions);
     }
 
     public function test_include_absentees_does_not_fabricate_absent_or_sandwich_stored_holiday(): void
