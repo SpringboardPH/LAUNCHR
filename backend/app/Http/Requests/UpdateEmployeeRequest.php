@@ -45,6 +45,7 @@ class UpdateEmployeeRequest extends FormRequest
             'tin_number' => 'nullable|string|max:20',
             'group' => 'nullable|string|max:100',
             'geo_tracking_enabled' => 'nullable|boolean',
+            'earnings_based_contributions' => 'nullable|boolean',
             'role' => 'nullable|in:employee,hr,accounting,admin',
             'password' => 'nullable|string|min:8',
         ];

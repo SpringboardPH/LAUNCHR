@@ -31,6 +31,7 @@ const schema = z.object({
   tin_number:        z.string().nullable().optional(),
   group:             z.string().nullable().optional(),
   geo_tracking_enabled: z.boolean().optional(),
+  earnings_based_contributions: z.boolean().optional(),
 })
 
 export default function EmployeeFormPage() {
@@ -68,10 +69,19 @@ export default function EmployeeFormPage() {
 
   const { register, handleSubmit, reset, watch, setValue, formState: { errors } } = useForm({
     resolver: zodResolver(schema),
-    defaultValues: { salary: 0, undeclared_salary: 0, rate_type: 'monthly', role: 'employee', password: '', geo_tracking_enabled: true },
+    defaultValues: {
+      salary: 0,
+      undeclared_salary: 0,
+      rate_type: 'monthly',
+      role: 'employee',
+      password: '',
+      geo_tracking_enabled: true,
+      earnings_based_contributions: false,
+    },
   })
 
   const rateType = watch('rate_type')
+  const earningsBasedContributions = watch('earnings_based_contributions')
 
   useEffect(() => {
     if (emp) reset({
@@ -109,7 +119,12 @@ export default function EmployeeFormPage() {
           ]},
           { heading: 'Employment Details', items: [
             'Set the hire date, select Monthly or Daily as the pay rate type, and enter the base salary.',
-            'Benefits is an optional separate amount used for internal payroll calculations while keeping the declared salary different.',
+            ...(rateType === 'monthly' || (rateType === 'daily' && !earningsBasedContributions) ? [
+              'Benefits is an optional separate amount used for internal payroll calculations while keeping the declared salary different.',
+            ] : []),
+            ...(rateType === 'daily' ? [
+              'Earnings-based contributions, when on, figures SSS, PhilHealth, and Pag-IBIG from days worked at the daily rate for each cutoff instead of Benefits.',
+            ] : []),
           ]},
           { heading: 'Bank & Government IDs', items: [
             'Enter the bank account number, SSS, PhilHealth, Pag-IBIG, and TIN numbers.',
@@ -215,12 +230,24 @@ export default function EmployeeFormPage() {
           </FormField>
         </div>
 
-        <FormField label="Benefits (Salary + Optional)" error={errors.undeclared_salary?.message}>
-          <input type="number" step="0.01" {...register('undeclared_salary')} className="input" placeholder="Optional side information" />
-          {rateType === 'daily' && (
-            <p className="text-xs text-gray-500 mt-1">This field is required for daily rate employees to enable contributions to appear in the payroll.</p>
-          )}
-        </FormField>
+        {rateType === 'daily' && (
+          <label className="flex items-start gap-3 rounded-lg border border-gray-200 p-3 cursor-pointer hover:bg-gray-50">
+            <input type="checkbox" {...register('earnings_based_contributions')} className="mt-0.5 h-4 w-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500" />
+            <span>
+              <span className="block text-sm font-medium text-gray-800">Earnings-based contributions</span>
+              <span className="block text-xs text-gray-500 mt-0.5">When on, SSS, PhilHealth, and Pag-IBIG use this cutoff’s ordinary daily earnings (days worked × daily rate after late/undertime, plus rest-day ordinary equivalent)—not Benefits.</span>
+            </span>
+          </label>
+        )}
+
+        {(rateType === 'monthly' || (rateType === 'daily' && !earningsBasedContributions)) && (
+          <FormField label="Benefits (Salary + Optional)" error={errors.undeclared_salary?.message}>
+            <input type="number" step="0.01" {...register('undeclared_salary')} className="input" placeholder="Optional side information" />
+            {rateType === 'daily' && (
+              <p className="text-xs text-gray-500 mt-1">Used as the contribution basis for SSS, PhilHealth, and Pag-IBIG when Earnings-based contributions is off.</p>
+            )}
+          </FormField>
+        )}
 
         <FormField label="Bank Account Number" error={errors.bank_account_number?.message}>
           <input {...register('bank_account_number')} className={`input ${errors.bank_account_number ? 'input-error' : ''}`} placeholder="10-12 digits" />

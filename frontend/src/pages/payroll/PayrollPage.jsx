@@ -39,6 +39,7 @@ function splitAllowanceLines(allowances) {
 // (cash-advance repayments + any custom-typed deduction) is an "Other" deduction
 // that currently lumps into the single O36 total — we itemize these.
 const DEDICATED_DEDUCTIONS = ['Late', 'Undertime', 'Absent', 'Half Day', 'SSS EE Contribution', 'PhilHealth EE Contribution', 'Pag-IBIG EE Contribution', 'SSS Loan', 'Pag-IBIG Loan', 'Withholding Tax']
+const LOCKED_CONTRIBUTION_LABELS = new Set(['SSS EE Contribution', 'PhilHealth EE Contribution', 'Pag-IBIG EE Contribution'])
 
 // Custom-typed "Other" fields have editable labels; standard fields (Absent, SSS,
 // Cash Advance, etc.) show a fixed label — only their amount is editable. A blank
@@ -59,6 +60,63 @@ function splitDeductionLines(deductions) {
     others.push({ label: label === 'Cash Advance/Others' ? 'Cash Advance' : label, amt })
   }
   return { others }
+}
+
+function employerShares(basis, periods, adminSettings, philhealthEe = null) {
+  const zeros = { sssER: 0, phicER: 0, hdmfER: 0, totalER: 0 }
+  const amount = Number(basis)
+  const hasBasis = basis !== null && basis !== undefined && basis !== '' && Number.isFinite(amount) && amount > 0
+  const hasPhOverride = philhealthEe !== null && philhealthEe !== undefined && Number.isFinite(Number(philhealthEe))
+  if (!hasBasis && !hasPhOverride) return zeros
+
+  let sssER = 0
+  let hdmfER = 0
+  if (hasBasis && adminSettings && Array.isArray(adminSettings)) {
+    const sssSetting = adminSettings.find(s => s.key === 'sss_contribution_table')
+
+    if (sssSetting && sssSetting.value) {
+      let sssTable = sssSetting.value
+      if (typeof sssTable === 'string') {
+        try {
+          sssTable = JSON.parse(sssTable)
+        } catch {
+          sssTable = null
+        }
+      }
+
+      if (Array.isArray(sssTable) && sssTable.length > 0) {
+        const bracket = sssTable.find(b =>
+          amount >= b.min && (b.max === null || amount <= b.max)
+        )
+        sssER = bracket ? (bracket.er || 0) / periods : 0
+      }
+    }
+  }
+
+  let phicER = 0
+  if (hasPhOverride) {
+    phicER = Number(philhealthEe)
+  } else if (hasBasis) {
+    if (amount < 10000) {
+      phicER = (500 * 0.5) / periods
+    } else if (amount > 100000) {
+      phicER = (5000 * 0.5) / periods
+    } else {
+      phicER = ((amount * 0.05) * 0.5) / periods
+    }
+  }
+
+  if (hasBasis) {
+    const pagibigBase = Math.min(amount, 10000)
+    hdmfER = (pagibigBase * 0.02) / periods
+  }
+
+  return {
+    sssER: Number(sssER.toFixed(2)),
+    phicER: Number(phicER.toFixed(2)),
+    hdmfER: Number(hdmfER.toFixed(2)),
+    totalER: Number((sssER + phicER + hdmfER).toFixed(2))
+  }
 }
 
 // Row 36 is the static "Others" header line (C36 earnings side, J36 deductions
@@ -394,13 +452,18 @@ export default function PayrollPage() {
           next.deductions.push({ label: 'Undertime', amount: utAmount })
         }
 
-        // Absent
+        // Daily gross is only days worked. An Absent line would dock that day twice.
+        const dailyEmployee = next.employee?.rate_type === 'daily'
         let absentItem = next.deductions.find(d => d.label === 'Absent')
-        const absentAmount = Math.round(Number(next.absent_days || 0) * currentDRate * 100) / 100
-        if (absentItem && (field !== 'amount' || type !== 'deductions' || next.deductions[index].label !== 'Absent')) {
-          absentItem.amount = absentAmount
-        } else if (!absentItem && absentAmount > 0) {
-          next.deductions.push({ label: 'Absent', amount: absentAmount })
+        if (dailyEmployee) {
+          next.deductions = next.deductions.filter(d => d.label !== 'Absent')
+        } else {
+          const absentAmount = Math.round(Number(next.absent_days || 0) * currentDRate * 100) / 100
+          if (absentItem && (field !== 'amount' || type !== 'deductions' || next.deductions[index].label !== 'Absent')) {
+            absentItem.amount = absentAmount
+          } else if (!absentItem && absentAmount > 0) {
+            next.deductions.push({ label: 'Absent', amount: absentAmount })
+          }
         }
 
         // Half Day
@@ -413,44 +476,60 @@ export default function PayrollPage() {
         }
 
         // Withholding Tax — TRAIN Law RA 10963, RR 8-2018 (effective Jan 1 2023)
-        const calculateWTax = (income) => {
-          if (payPeriods === 1) {
-            // Monthly brackets
-            if (income <= 20833) return 0
-            if (income <= 33332) return (income - 20833) * 0.15
-            if (income <= 66666) return 1875.00 + (income - 33333) * 0.20
-            if (income <= 166666) return 8541.80 + (income - 66667) * 0.25
-            if (income <= 666666) return 33541.80 + (income - 166667) * 0.30
-            return 183541.80 + (income - 666667) * 0.35
-          }
-          // Semi-monthly brackets (default)
-          if (income <= 10417) return 0
-          if (income <= 16666) return (income - 10417) * 0.15
-          if (income <= 33332) return 937.50 + (income - 16667) * 0.20
-          if (income <= 83332) return 4270.70 + (income - 33333) * 0.25
-          if (income <= 333332) return 16770.70 + (income - 83333) * 0.30
-          return 91770.70 + (income - 333333) * 0.35
-        }
-
-        const getDeduction = (label) => {
-          const item = next.deductions.find(d => d.label === label)
-          return item ? Number(item.amount) : 0
-        }
-
         const isDaily = next.employee?.rate_type === 'daily'
-        const baseGross = isDaily
-          ? (Number(next.base_salary) * Number(next.days_worked || 0))
-          : (Number(next.base_salary) / payPeriods)
-        // Exclude "Allowance" (undeclared) — off-the-books, not subject to BIR withholding
-        const taxableAllowances = next.allowances
-          .filter(a => a.label !== 'Allowance')
-          .reduce((s, a) => s + Number(a.amount || 0), 0)
-        const taxableGross = baseGross + taxableAllowances
+        let wTaxAmount
+        if (!isDaily) {
+          const monthlySalary = Number(next.base_salary)
+          if (monthlySalary <= 0 || payPeriods < 1) {
+            wTaxAmount = 0
+          } else {
+            const annualCompensation = monthlySalary * 12
+            let annualTax = 0
+            if (annualCompensation >= 8000000.01) {
+              annualTax = 2202500 + (annualCompensation - 8000000) * 0.35
+            } else if (annualCompensation >= 2000000.01) {
+              annualTax = 402500 + (annualCompensation - 2000000) * 0.30
+            } else if (annualCompensation >= 800000.01) {
+              annualTax = 102500 + (annualCompensation - 800000) * 0.25
+            } else if (annualCompensation >= 400000.01) {
+              annualTax = 22500 + (annualCompensation - 400000) * 0.20
+            } else if (annualCompensation >= 250000.01) {
+              annualTax = (annualCompensation - 250000) * 0.15
+            }
+            wTaxAmount = Math.round((annualTax / 12 / payPeriods) * 100) / 100
+          }
+        } else {
+          const calculateWTax = (income) => {
+            if (payPeriods === 1) {
+              if (income <= 20833) return 0
+              if (income <= 33332) return (income - 20833) * 0.15
+              if (income <= 66666) return 1875.00 + (income - 33333) * 0.20
+              if (income <= 166666) return 8541.80 + (income - 66667) * 0.25
+              if (income <= 666666) return 33541.80 + (income - 166667) * 0.30
+              return 183541.80 + (income - 666667) * 0.35
+            }
+            if (income <= 10417) return 0
+            if (income <= 16666) return (income - 10417) * 0.15
+            if (income <= 33332) return 937.50 + (income - 16667) * 0.20
+            if (income <= 83332) return 4270.70 + (income - 33333) * 0.25
+            if (income <= 333332) return 16770.70 + (income - 83333) * 0.30
+            return 91770.70 + (income - 333333) * 0.35
+          }
 
-        const earnedGross = taxableGross - (getDeduction('Late') + getDeduction('Undertime') + getDeduction('Absent') + getDeduction('Half Day'))
-        const taxableIncome = earnedGross - (getDeduction('SSS EE Contribution') + getDeduction('PhilHealth EE Contribution') + getDeduction('Pag-IBIG EE Contribution'))
-        
-        const wTaxAmount = Math.round(calculateWTax(taxableIncome) * 100) / 100
+          const getDeduction = (label) => {
+            const item = next.deductions.find(d => d.label === label)
+            return item ? Number(item.amount) : 0
+          }
+
+          const baseGross = Number(next.base_salary) * Number(next.days_worked || 0)
+          const taxableAllowances = next.allowances
+            .filter(a => a.label !== 'Allowance')
+            .reduce((s, a) => s + Number(a.amount || 0), 0)
+          const taxableGross = baseGross + taxableAllowances
+          const earnedGross = taxableGross - (getDeduction('Late') + getDeduction('Undertime') + getDeduction('Absent') + getDeduction('Half Day'))
+          const taxableIncome = earnedGross - (getDeduction('SSS EE Contribution') + getDeduction('PhilHealth EE Contribution') + getDeduction('Pag-IBIG EE Contribution'))
+          wTaxAmount = Math.round(calculateWTax(taxableIncome) * 100) / 100
+        }
         let wTaxItem = next.deductions.find(d => d.label === 'Withholding Tax')
         
         // Only update if we aren't manually editing the tax itself
@@ -995,72 +1074,31 @@ export default function PayrollPage() {
     return item ? Number(item.amount) : 0
   }
   
-  const calculateERContributions = () => {
-    if (!selectedPayroll) return { sssER: 0, phicER: 0, hdmfER: 0, totalER: 0 }
-    
-    // Get contribution basis: undeclared for daily rate, base_salary for monthly.
-    // Must match PayrollController's backend basis exactly (no base_salary fallback
-    // for daily employees — base_salary there is a per-day wage, not a monthly figure).
-    const isDaily = selectedPayroll.employee?.rate_type === 'daily'
-    const contributionBasis = isDaily
-      ? Number(selectedPayroll.undeclared_salary)
-      : Number(selectedPayroll.base_salary)
-
-    if (contributionBasis <= 0) return { sssER: 0, phicER: 0, hdmfER: 0, totalER: 0 }
-
-    // Calculate SSS ER from contribution table
-    let sssER = 0
-    if (adminSettings && Array.isArray(adminSettings)) {
-      const sssSetting = adminSettings.find(s => s.key === 'sss_contribution_table')
-      
-      if (sssSetting && sssSetting.value) {
-        let sssTable = sssSetting.value
-        
-        // Handle double-encoded JSON (parse multiple times if needed)
-        let parseAttempts = 0
-        while (typeof sssTable === 'string' && parseAttempts < 3) {
-          try {
-            sssTable = JSON.parse(sssTable)
-            parseAttempts++
-          } catch (e) {
-            console.error('Failed to parse SSS table:', e)
-            break
-          }
-        }
-        
-        // Ensure it's an array
-        if (Array.isArray(sssTable) && sssTable.length > 0) {
-          const bracket = sssTable.find(b => 
-            contributionBasis >= b.min && (b.max === null || contributionBasis <= b.max)
-          )
-          sssER = bracket ? (bracket.er || 0) / payPeriods : 0
-        }
-      }
-    }
-
-    // Calculate PhilHealth ER: 5% total, 2.5% ER share
-    let phicER = 0
-    if (contributionBasis < 10000) {
-      phicER = (500 * 0.5) / payPeriods
-    } else if (contributionBasis > 100000) {
-      phicER = (5000 * 0.5) / payPeriods
-    } else {
-      phicER = ((contributionBasis * 0.05) * 0.5) / payPeriods
-    }
-
-    // Calculate Pag-IBIG ER: 2% capped at 10k salary
-    const pagibigBase = Math.min(contributionBasis, 10000)
-    const hdmfER = (pagibigBase * 0.02) / payPeriods
-    
-    return {
-      sssER: Number(sssER.toFixed(2)),
-      phicER: Number(phicER.toFixed(2)),
-      hdmfER: Number(hdmfER.toFixed(2)),
-      totalER: Number((sssER + phicER + hdmfER).toFixed(2))
-    }
-  }
-  
-  const { sssER, phicER, hdmfER, totalER } = calculateERContributions()
+  const isDailyEmployee = selectedPayroll?.employee?.rate_type === 'daily'
+  const isEarningsBasedPayroll = Boolean(selectedPayroll?.earnings_based_contributions)
+  const sharePeriods = isEarningsBasedPayroll ? 1 : payPeriods
+  const dailyPhilhealthEe = isEarningsBasedPayroll
+    ? (() => {
+        const dList = isEditing && editForm
+          ? editForm.deductions
+          : (Array.isArray(selectedPayroll?.deductions)
+            ? selectedPayroll.deductions
+            : Object.entries(selectedPayroll?.deductions || {}).map(([k, v]) => ({ label: k, amount: v })))
+        const item = (dList || []).find(d => d.label === 'PhilHealth EE Contribution')
+        return item ? Number(item.amount) : 0
+      })()
+    : null
+  const employerShareBasis = isEarningsBasedPayroll
+    ? (selectedPayroll?.contribution_basis ?? null)
+    : (isDailyEmployee
+      ? (selectedPayroll?.contribution_basis ?? selectedPayroll?.undeclared_salary ?? null)
+      : (selectedPayroll?.contribution_basis ?? null))
+  const { sssER, phicER, hdmfER, totalER } = employerShares(
+    employerShareBasis,
+    sharePeriods,
+    adminSettings,
+    dailyPhilhealthEe,
+  )
 
   const totals = useMemo(() => {
     return payrolls.reduce((acc, p) => ({
@@ -1501,11 +1539,10 @@ export default function PayrollPage() {
                       <option value="">+ Add Item</option>
                       <option value="Late">Late</option>
                       <option value="Undertime">Undertime</option>
-                      <option value="Absent">Absent</option>
+                      {selectedPayroll.employee?.rate_type !== 'daily' && (
+                        <option value="Absent">Absent</option>
+                      )}
                       <option value="Half Day">Half Day</option>
-                      <option value="SSS EE Contribution">SSS EE Contribution</option>
-                      <option value="PhilHealth EE Contribution">PhilHealth EE Contribution</option>
-                      <option value="Pag-IBIG EE Contribution">Pag-IBIG EE Contribution</option>
                       <option value="SSS Loan">SSS Loan</option>
                       <option value="Pag-IBIG Loan">Pag-IBIG Loan</option>
                       <option value="Cash Advance">Cash Advance</option>
@@ -1530,15 +1567,21 @@ export default function PayrollPage() {
                             <span className="text-red-700 capitalize flex-1 mr-2">{item.label === 'Cash Advance/Others' ? 'Cash Advance' : (item.label || '').replace('_', ' ')}</span>
                           )}
                           <div className="flex items-center gap-2">
-                            <input 
-                              type="number" 
-                              className="w-20 text-right bg-transparent font-semibold focus:outline-none text-red-700"
-                              value={item.amount}
-                              onChange={(e) => handleFieldChange('deductions', idx, 'amount', e.target.value)}
-                            />
-                            <button onClick={() => handleRemoveField('deductions', idx)} className="text-red-400 hover:text-red-600">
-                              <Plus size={14} className="rotate-45" />
-                            </button>
+                            {LOCKED_CONTRIBUTION_LABELS.has(item.label) ? (
+                              <span className="font-semibold text-red-700">₱{Number(item.amount).toLocaleString()}</span>
+                            ) : (
+                              <>
+                                <input
+                                  type="number"
+                                  className="w-20 text-right bg-transparent font-semibold focus:outline-none text-red-700"
+                                  value={item.amount}
+                                  onChange={(e) => handleFieldChange('deductions', idx, 'amount', e.target.value)}
+                                />
+                                <button onClick={() => handleRemoveField('deductions', idx)} className="text-red-400 hover:text-red-600">
+                                  <Plus size={14} className="rotate-45" />
+                                </button>
+                              </>
+                            )}
                           </div>
                         </>
                       ) : (
@@ -1567,7 +1610,7 @@ export default function PayrollPage() {
                   { label: 'Overtime', value: isEditing ? editForm.overtime_hours : selectedPayroll.overtime_hours, suffix: 'h', key: 'overtime_hours' },
                   { label: 'Late', value: isEditing ? editForm.late_minutes : selectedPayroll.late_minutes, suffix: 'm', key: 'late_minutes' },
                   { label: 'Undertime', value: isEditing ? editForm.undertime_minutes : selectedPayroll.undertime_minutes, suffix: 'm', key: 'undertime_minutes' },
-                ].map(m => (
+                ].filter(m => m.key !== 'absent_days' || selectedPayroll.employee?.rate_type !== 'daily').map(m => (
                   <div key={m.label}>
                     <p className="text-[10px] text-gray-400 font-medium">{m.label}</p>
                     {isEditing ? (
@@ -1642,12 +1685,17 @@ export default function PayrollPage() {
                         <span className="text-gray-500">Base Salary</span>
                         <span className="font-bold text-gray-700">₱{Number(selectedPayroll.base_salary).toLocaleString()}</span>
                       </div>
-                      {selectedPayroll.undeclared_salary && (
+                      {selectedPayroll.earnings_based_contributions ? (
+                        <div className="flex justify-between text-xs">
+                          <span className="text-gray-500">Contribution basis</span>
+                          <span className="font-bold text-blue-700">₱{Number(selectedPayroll.contribution_basis || 0).toLocaleString()}</span>
+                        </div>
+                      ) : (selectedPayroll.undeclared_salary || (isDailyEmployee && selectedPayroll.contribution_basis)) ? (
                         <div className="flex justify-between text-xs">
                           <span className="text-gray-500">Benefits</span>
-                          <span className="font-bold text-blue-700">₱{Number(selectedPayroll.undeclared_salary).toLocaleString()}</span>
+                          <span className="font-bold text-blue-700">₱{Number(selectedPayroll.undeclared_salary || selectedPayroll.contribution_basis || 0).toLocaleString()}</span>
                         </div>
-                      )}
+                      ) : null}
                       <div className="flex justify-between text-xs pt-1 border-t border-gray-100">
                         <span className="text-gray-500">Derived Daily Rate</span>
                         <span className="font-bold text-brand-600">₱{Number(selectedPayroll.daily_rate).toLocaleString()}</span>
