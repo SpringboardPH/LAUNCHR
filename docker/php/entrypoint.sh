@@ -3,6 +3,11 @@ set -eu
 
 cd /var/www/backend
 
+if [ -z "${APP_KEY:-}" ]; then
+  echo "APP_KEY is empty. Set it in .env (echo base64:\$(openssl rand -base64 32))." >&2
+  exit 1
+fi
+
 mkdir -p \
   storage/app/public \
   storage/app/private \

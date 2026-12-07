@@ -39,9 +39,11 @@ Required:
 - `COMPOSE_PROJECT_NAME=launchr` (keeps volume names stable)
 - `IMAGE_TAG` = the same release tag (pin a real tag; do not rely on floating `latest` in production)
 - `PROXY_NETWORK` = the Docker network Caddy uses
-- `APP_KEY` — generate once and keep forever: `echo "base64:$(openssl rand -base64 32)"`
+- `APP_KEY` — generate once and keep forever: `echo "base64:$(openssl rand -base64 32)"`. Empty `APP_KEY` makes the containers exit on start.
 - `APP_URL`, `FRONTEND_URL`, `SANCTUM_STATEFUL_DOMAINS` = the public HTTPS hostname Caddy serves
+- `SESSION_SECURE_COOKIE=true` and `LOG_CHANNEL=stderr` (so cookies stay HTTPS-only and logs show in `docker compose logs`)
 - `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` — external MySQL only. Do not leave `DB_HOST` empty.
+- If the DB requires TLS, set `MYSQL_ATTR_SSL_CA` to a path **inside** the php container and bind-mount the host CA PEM onto that path
 - `MAIL_*` for real email (OTP and password-reset mail need a running queue worker, which this stack starts)
 
 ### 4. Log in to GHCR and start
@@ -60,7 +62,13 @@ This compose file publishes **no host ports**. Reachability is only on `PROXY_NE
 
 ### 5. Point Caddy at LAUNCHR
 
-Caddy must join the same Docker network (`PROXY_NETWORK`). Proxy to the alias `launchr-web` on port 80:
+Caddy must join the same Docker network (`PROXY_NETWORK`). Proxy to the alias `launchr-web` on port 80.
+
+**Deploying agent contract (required for login throttle and client IP):**
+
+1. Caddy must set `X-Forwarded-For` to the **connecting client** (Caddy’s default `reverse_proxy` does this). Do not forward a browser-supplied spoofed chain unchanged in a way that skips the real client.
+2. Attach only Caddy and trusted ops containers to `PROXY_NETWORK`. Untrusted workloads on that network can hit `launchr-web:80` directly and forge `X-Forwarded-For`.
+3. LAUNCHR nginx passes Caddy’s `X-Forwarded-For` into PHP. Laravel trusts private/loopback proxies via `TRUSTED_PROXIES` (see `.env.example`). Login rate limits use `Request::ip()` from that header.
 
 ```caddy
 hr.example.com {
@@ -68,7 +76,7 @@ hr.example.com {
 }
 ```
 
-Caddy owns 80/443 and TLS. LAUNCHR’s nginx stays internal.
+Caddy owns 80/443 and TLS. LAUNCHR’s nginx stays internal. This stack publishes no host ports.
 
 Smoke-test from another container on that network:
 
@@ -95,7 +103,7 @@ Scale later with `docker compose up -d --scale php=N` or `--scale queue=N`. Keep
 
 ### Docker Compose (repo checkout)
 
-For day-to-day work from a clone, use the root compose files and `scripts/compose.sh` (dev bind mounts, optional bundled MySQL when `DB_HOST` is empty, optional `APP_PORT` publish). That path is for developers, not the production server layout above.
+For day-to-day work from a clone, use the root compose files and `scripts/compose.sh` (dev bind mounts, optional bundled MySQL when `DB_HOST` is empty, optional `APP_PORT` publish). That path is for developers, not the production server layout above. `scripts/compose.sh` `source`s the root `.env` in the shell, so values containing `$()` are unsafe there.
 
 ```bash
 cp .env.example .env
