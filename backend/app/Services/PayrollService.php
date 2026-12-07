@@ -230,10 +230,85 @@ class PayrollService
         return $fallback[$frequency] ?? $fallback['semi_monthly'];
     }
 
+    public const REST_DAY_RATE = 1.30;
     public const SNWH_WEEKDAY_REGULAR_EXTRA = 1.30 - 1.00;
     public const SNWH_WEEKDAY_OT_EXTRA = 1.69 - 1.25;
-    public const SNWH_REST_REGULAR_EXTRA = 1.50 - 1.30;
+    public const SNWH_REST_REGULAR_EXTRA = 1.50 - self::REST_DAY_RATE;
     public const SNWH_REST_OT_EXTRA = 1.95 - 1.69;
+
+    /**
+     * Semi-monthly PhilHealth halves for daily employees.
+     * First half is period2 (default 26–10). Latter half is period1 (default 11–25).
+     *
+     * @return 'first'|'latter'|null
+     */
+    public static function dailyPhilhealthHalf(string $cutoffStart, string $cutoffEnd): ?string
+    {
+        $start = \Carbon\Carbon::parse($cutoffStart);
+        $end = \Carbon\Carbon::parse($cutoffEnd);
+        $p1Start = (int) (\App\Models\SystemSettings::where('key', 'payroll_period1_start_day')->value('value') ?? 11);
+        $p1End = (int) (\App\Models\SystemSettings::where('key', 'payroll_period1_end_day')->value('value') ?? 25);
+        $p2Start = (int) (\App\Models\SystemSettings::where('key', 'payroll_period2_start_day')->value('value') ?? 26);
+        $p2End = (int) (\App\Models\SystemSettings::where('key', 'payroll_period2_end_day')->value('value') ?? 10);
+
+        if ($start->day === $p1Start && $end->day === $p1End && $start->isSameMonth($end)) {
+            return 'latter';
+        }
+
+        if ($start->day === $p2Start && $end->day === $p2End && $end->gt($start)) {
+            return 'first';
+        }
+
+        return null;
+    }
+
+    /**
+     * Daily PhilHealth EE for one cutoff. First half (26–10) is the ₱250 floor.
+     * Latter half (11–25) true-ups month ordinary against the sibling first-half charge.
+     */
+    public static function dailyPhilhealthEe(
+        string $cutoffStart,
+        string $cutoffEnd,
+        float $thisOrdinary,
+        int $employeeId,
+        string $frequency,
+    ): float {
+        if ($frequency !== 'semi_monthly') {
+            return self::calculatePhilHealth($thisOrdinary, 1);
+        }
+
+        $half = self::dailyPhilhealthHalf($cutoffStart, $cutoffEnd);
+        if ($half === 'first') {
+            return StatutoryStamp::DAILY_PHILHEALTH_FIRST_HALF;
+        }
+
+        if ($half !== 'latter') {
+            return self::calculatePhilHealth($thisOrdinary, 1);
+        }
+
+        $p2Start = (int) (\App\Models\SystemSettings::where('key', 'payroll_period2_start_day')->value('value') ?? 26);
+        $p2End = (int) (\App\Models\SystemSettings::where('key', 'payroll_period2_end_day')->value('value') ?? 10);
+        $latterStart = \Carbon\Carbon::parse($cutoffStart);
+        $siblingEnd = $latterStart->copy()->day($p2End);
+        $siblingStart = $siblingEnd->copy()->subMonthNoOverflow()->day($p2Start);
+
+        $sibling = \App\Models\Payroll::where('employee_id', $employeeId)
+            ->whereDate('cutoff_start', $siblingStart->toDateString())
+            ->whereDate('cutoff_end', $siblingEnd->toDateString())
+            ->first();
+
+        $siblingOrdinary = $sibling ? (float) ($sibling->contribution_basis ?? 0) : 0.0;
+        $priorPhilhealth = 0.0;
+        if ($sibling) {
+            $deductions = is_array($sibling->deductions) ? $sibling->deductions : [];
+            $priorPhilhealth = (float) ($deductions[StatutoryStamp::PHILHEALTH_EE_LABEL] ?? 0);
+        }
+
+        $monthOrdinary = $siblingOrdinary + $thisOrdinary;
+        $monthPhilhealth = self::calculatePhilHealth($monthOrdinary, 1);
+
+        return max(0.0, round($monthPhilhealth - $priorPhilhealth, 2));
+    }
 
     public static function isSpecialNonWorkingHoliday(?string $typeName): bool
     {
