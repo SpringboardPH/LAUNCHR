@@ -1,0 +1,86 @@
+# Server bundle. Copy this file and .env next to each other.
+# Requires: Docker Compose v2, external PROXY_NETWORK, GHCR images, external MySQL.
+# No host ports. Point sibling Caddy at launchr-web:80 on PROXY_NETWORK.
+
+x-php: &php
+  image: ghcr.io/springboardph/launchr-php:${IMAGE_TAG}
+  env_file:
+    - .env
+  environment:
+    APP_ENV: ${APP_ENV:-production}
+    APP_DEBUG: ${APP_DEBUG:-false}
+  working_dir: /var/www/backend
+  volumes:
+    - php_storage:/var/www/backend/storage
+  networks:
+    - default
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  restart: unless-stopped
+
+services:
+  migrate:
+    <<: *php
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      RUN_MIGRATIONS: "true"
+    command: ["true"]
+    restart: "no"
+
+  php:
+    <<: *php
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit(@fsockopen(\"127.0.0.1\", 9000) ? 0 : 1);'"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 40s
+
+  queue:
+    <<: *php
+    command: ["php", "artisan", "queue:work", "--tries=3", "--sleep=3"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      php:
+        condition: service_healthy
+
+  # Keep scheduler at one replica. Scaling it doubles attendance cron jobs.
+  scheduler:
+    <<: *php
+    command: ["php", "artisan", "schedule:work"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      php:
+        condition: service_healthy
+
+  web:
+    image: ghcr.io/springboardph/launchr-web:${IMAGE_TAG}
+    restart: unless-stopped
+    depends_on:
+      php:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/up"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    networks:
+      default:
+      proxy:
+        aliases:
+          - launchr-web
+
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK}
+
+volumes:
+  php_storage:
