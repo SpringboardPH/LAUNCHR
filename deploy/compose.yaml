@@ -16,6 +16,7 @@ x-php: &php
     - default
   extra_hosts:
     - "host.docker.internal:host-gateway"
+  restart: unless-stopped
 
 services:
   migrate:
@@ -48,6 +49,7 @@ services:
       php:
         condition: service_healthy
 
+  # Keep scheduler at one replica. Scaling it doubles attendance cron jobs.
   scheduler:
     <<: *php
     command: ["php", "artisan", "schedule:work"]
@@ -59,6 +61,7 @@ services:
 
   web:
     image: ghcr.io/springboardph/launchr-web:${IMAGE_TAG}
+    restart: unless-stopped
     depends_on:
       php:
         condition: service_healthy
