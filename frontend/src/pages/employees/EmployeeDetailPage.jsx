@@ -98,9 +98,9 @@ export default function EmployeeDetailPage() {
               { icon: Calendar, label: 'Hire date',       value: format(new Date(emp.hire_date), 'MMM dd, yyyy') },
               { icon: Briefcase,label: 'Salary',          value: `₱${Number(emp.salary).toLocaleString()} (${emp.rate_type})` },
               ...(emp.rate_type === 'daily' ? [
-                { icon: Briefcase, label: 'Clockwork contributions', value: emp.clockwork_contributions ? 'On' : 'Off' },
+                { icon: Briefcase, label: 'Earnings-based contributions', value: emp.earnings_based_contributions ? 'On' : 'Off' },
               ] : []),
-              ...(emp.rate_type === 'monthly' || (emp.rate_type === 'daily' && !emp.clockwork_contributions) ? [
+              ...(emp.rate_type === 'monthly' || (emp.rate_type === 'daily' && !emp.earnings_based_contributions) ? [
                 { icon: Briefcase,label: 'Benefits (Salary + Optional)',value: emp.undeclared_salary ? `₱${Number(emp.undeclared_salary).toLocaleString()}` : '—' },
               ] : []),
               { icon: CreditCard,label: 'Bank Account',    value: emp.bank_account_number || '—' },

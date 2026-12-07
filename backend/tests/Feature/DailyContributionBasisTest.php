@@ -29,7 +29,7 @@ class DailyContributionBasisTest extends TestCase
             'salary' => $dailyRate,
             'undeclared_salary' => $undeclared,
             'rate_type' => 'daily',
-            'clockwork_contributions' => true,
+            'earnings_based_contributions' => true,
             'status' => 'active',
         ]);
 
@@ -51,7 +51,7 @@ class DailyContributionBasisTest extends TestCase
         $stamp = StatutoryStamp::forDaily(1, $dailyRate, 0, 0, 0, 2);
 
         $this->assertEquals(1, $payroll->days_worked);
-        $this->assertTrue($payroll->clockwork_contributions);
+        $this->assertTrue($payroll->earnings_based_contributions);
         $this->assertEquals($dailyRate, (float) $payroll->contribution_basis);
         $this->assertEquals($stamp->basisPesos(), (float) $payroll->contribution_basis);
         $this->assertEquals($undeclared, (float) $payroll->undeclared_salary);
@@ -64,7 +64,7 @@ class DailyContributionBasisTest extends TestCase
         );
     }
 
-    public function test_generate_without_clockwork_uses_undeclared_salary_split_by_periods(): void
+    public function test_generate_without_earnings_based_uses_undeclared_salary_split_by_periods(): void
     {
         $this->seed(\Database\Seeders\SystemSettingsSeeder::class);
 
@@ -80,7 +80,7 @@ class DailyContributionBasisTest extends TestCase
             'salary' => $dailyRate,
             'undeclared_salary' => $undeclared,
             'rate_type' => 'daily',
-            'clockwork_contributions' => false,
+            'earnings_based_contributions' => false,
             'status' => 'active',
         ]);
 
@@ -101,7 +101,7 @@ class DailyContributionBasisTest extends TestCase
         $payroll = Payroll::where('employee_id', $employee->id)->sole();
         $stamp = StatutoryStamp::forDailyBenefits($undeclared, 2);
 
-        $this->assertFalse($payroll->clockwork_contributions);
+        $this->assertFalse($payroll->earnings_based_contributions);
         $this->assertEquals($undeclared, (float) $payroll->contribution_basis);
         $this->assertEquals($stamp->basisPesos(), (float) $payroll->contribution_basis);
         $this->assertShareLine($payroll, StatutoryStamp::SSS_EE_LABEL, $stamp->shares()->sss);
@@ -125,7 +125,7 @@ class DailyContributionBasisTest extends TestCase
             'salary' => 1000,
             'undeclared_salary' => 80000,
             'rate_type' => 'daily',
-            'clockwork_contributions' => true,
+            'earnings_based_contributions' => true,
             'status' => 'active',
         ]);
 
@@ -139,7 +139,7 @@ class DailyContributionBasisTest extends TestCase
         $deductions = $payroll->deductions ?? [];
 
         $this->assertEquals(0, $payroll->days_worked);
-        $this->assertTrue($payroll->clockwork_contributions);
+        $this->assertTrue($payroll->earnings_based_contributions);
         $this->assertEquals(0.0, (float) $payroll->contribution_basis);
         $this->assertArrayNotHasKey(StatutoryStamp::SSS_EE_LABEL, $deductions);
         $this->assertArrayNotHasKey(StatutoryStamp::PHILHEALTH_EE_LABEL, $deductions);
@@ -157,7 +157,7 @@ class DailyContributionBasisTest extends TestCase
             'hire_date' => '2026-01-01',
             'salary' => 1000,
             'rate_type' => 'daily',
-            'clockwork_contributions' => true,
+            'earnings_based_contributions' => true,
             'status' => 'active',
         ]);
 
@@ -201,7 +201,7 @@ class DailyContributionBasisTest extends TestCase
             'hire_date' => '2026-01-01',
             'salary' => 800,
             'rate_type' => 'daily',
-            'clockwork_contributions' => true,
+            'earnings_based_contributions' => true,
             'status' => 'active',
         ]);
 
@@ -241,7 +241,7 @@ class DailyContributionBasisTest extends TestCase
             'hire_date' => '2026-01-01',
             'salary' => 800,
             'rate_type' => 'daily',
-            'clockwork_contributions' => true,
+            'earnings_based_contributions' => true,
             'status' => 'active',
         ]);
 
@@ -296,7 +296,7 @@ class DailyContributionBasisTest extends TestCase
             'hire_date' => '2026-01-01',
             'salary' => 1000,
             'rate_type' => 'daily',
-            'clockwork_contributions' => true,
+            'earnings_based_contributions' => true,
             'status' => 'active',
         ]);
 
@@ -352,7 +352,7 @@ class DailyContributionBasisTest extends TestCase
             'hire_date' => '2026-01-01',
             'salary' => 800,
             'rate_type' => 'daily',
-            'clockwork_contributions' => true,
+            'earnings_based_contributions' => true,
             'status' => 'active',
         ]);
 

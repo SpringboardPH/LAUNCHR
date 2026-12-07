@@ -9,14 +9,14 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('payrolls', function (Blueprint $table) {
-            $table->boolean('clockwork_contributions')->default(false)->after('contribution_basis');
+            $table->boolean('earnings_based_contributions')->default(false)->after('contribution_basis');
         });
     }
 
     public function down(): void
     {
         Schema::table('payrolls', function (Blueprint $table) {
-            $table->dropColumn('clockwork_contributions');
+            $table->dropColumn('earnings_based_contributions');
         });
     }
 };

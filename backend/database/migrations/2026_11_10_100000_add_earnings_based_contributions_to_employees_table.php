@@ -9,14 +9,14 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('employees', function (Blueprint $table) {
-            $table->boolean('clockwork_contributions')->default(false)->after('geo_tracking_enabled');
+            $table->boolean('earnings_based_contributions')->default(false)->after('geo_tracking_enabled');
         });
     }
 
     public function down(): void
     {
         Schema::table('employees', function (Blueprint $table) {
-            $table->dropColumn('clockwork_contributions');
+            $table->dropColumn('earnings_based_contributions');
         });
     }
 };

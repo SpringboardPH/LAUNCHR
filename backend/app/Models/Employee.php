@@ -36,7 +36,7 @@ class Employee extends Model
         'group',
         'dtr_upload_enabled',
         'geo_tracking_enabled',
-        'clockwork_contributions',
+        'earnings_based_contributions',
     ];
 
     protected $casts = [
@@ -45,7 +45,7 @@ class Employee extends Model
         'undeclared_salary'   => 'decimal:2',
         'dtr_upload_enabled'  => 'boolean',
         'geo_tracking_enabled' => 'boolean',
-        'clockwork_contributions' => 'boolean',
+        'earnings_based_contributions' => 'boolean',
     ];
 
     protected $appends = ['full_name', 'schedule'];

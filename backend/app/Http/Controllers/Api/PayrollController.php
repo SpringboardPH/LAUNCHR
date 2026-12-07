@@ -644,8 +644,8 @@ class PayrollController extends Controller
 
             // Gov't mandatory contributions — applied every cutoff
             // (HR deducts these on every payslip, not just end-of-month)
-            $clockwork = $isDaily && (bool) $employee->clockwork_contributions;
-            if ($clockwork) {
+            $earningsBased = $isDaily && (bool) $employee->earnings_based_contributions;
+            if ($earningsBased) {
                 $thisOrdinary = max(0, $daysWorkedCount * $dailyRate - $lateDeduction - $undertimeDeduction)
                     + ($metrics['rest_day_pay'] / PayrollService::REST_DAY_RATE);
                 $philhealthEe = PayrollService::dailyPhilhealthEe(
@@ -735,7 +735,7 @@ class PayrollController extends Controller
                 'net_pay' => round($finalNet, 2),
                 'status' => 'draft',
                 'use_undeclared' => false,
-                'clockwork_contributions' => $clockwork,
+                'earnings_based_contributions' => $earningsBased,
                 'processed_at' => \App\Helpers\SystemClock::now(),
             ]);
 

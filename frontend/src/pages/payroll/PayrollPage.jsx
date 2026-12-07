@@ -1075,9 +1075,9 @@ export default function PayrollPage() {
   }
   
   const isDailyEmployee = selectedPayroll?.employee?.rate_type === 'daily'
-  const isClockworkPayroll = Boolean(selectedPayroll?.clockwork_contributions)
-  const sharePeriods = isClockworkPayroll ? 1 : payPeriods
-  const dailyPhilhealthEe = isClockworkPayroll
+  const isEarningsBasedPayroll = Boolean(selectedPayroll?.earnings_based_contributions)
+  const sharePeriods = isEarningsBasedPayroll ? 1 : payPeriods
+  const dailyPhilhealthEe = isEarningsBasedPayroll
     ? (() => {
         const dList = isEditing && editForm
           ? editForm.deductions
@@ -1088,7 +1088,7 @@ export default function PayrollPage() {
         return item ? Number(item.amount) : 0
       })()
     : null
-  const employerShareBasis = isClockworkPayroll
+  const employerShareBasis = isEarningsBasedPayroll
     ? (selectedPayroll?.contribution_basis ?? null)
     : (isDailyEmployee
       ? (selectedPayroll?.contribution_basis ?? selectedPayroll?.undeclared_salary ?? null)
@@ -1685,7 +1685,7 @@ export default function PayrollPage() {
                         <span className="text-gray-500">Base Salary</span>
                         <span className="font-bold text-gray-700">₱{Number(selectedPayroll.base_salary).toLocaleString()}</span>
                       </div>
-                      {selectedPayroll.clockwork_contributions ? (
+                      {selectedPayroll.earnings_based_contributions ? (
                         <div className="flex justify-between text-xs">
                           <span className="text-gray-500">Contribution basis</span>
                           <span className="font-bold text-blue-700">₱{Number(selectedPayroll.contribution_basis || 0).toLocaleString()}</span>
