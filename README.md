@@ -37,7 +37,7 @@ cp .env.example .env
 Required:
 
 - `COMPOSE_PROJECT_NAME=launchr` (keeps volume names stable)
-- `IMAGE_TAG` = the same release tag (pin a real tag; do not rely on floating `latest` in production)
+- `IMAGE_TAG` = `latest` after a `main` publish, or pin `sha-…` / `v…` for a fixed release
 - `PROXY_NETWORK` = the Docker network Caddy uses
 - `APP_KEY` — generate once and keep forever: `echo "base64:$(openssl rand -base64 32)"`. Empty `APP_KEY` makes the containers exit on start.
 - `APP_URL`, `FRONTEND_URL`, `SANCTUM_STATEFUL_DOMAINS` = the public HTTPS hostname Caddy serves
