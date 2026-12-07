@@ -401,7 +401,7 @@ All routes are prefixed with `/api`. Authenticated routes require `Authorization
 
 ## 10. Deploying for a New Company
 
-Docker Compose is in the root [README.md](../README.md). This section is the standalone PHP, Node, and nginx path. Both boots are supported.
+Production Docker (GHCR images, `deploy/compose.yaml` + `.env`, sibling Caddy on `PROXY_NETWORK`) is in the root [README.md](../README.md#production-docker-images--env). This section is the standalone PHP, Node, and nginx path. Both boots are supported.
 
 `php artisan migrate --seed` loads a blank company (admin user plus reference data). It does not load the Springboard demo roster. For the client presentation, follow [How to set up the Springboard presentation](DEMO_SETUP.md) and run `php artisan db:seed --class=DemoSeeder` after the default seed.
 
@@ -695,7 +695,7 @@ After deployment, log in as admin and configure:
 
 ## 11. How to update a live standalone host
 
-Use this when the company already runs on host PHP, nginx, cron `schedule:run`, and supervisor `queue:work`, and you are pulling a new release. This is not a new-company install. Keep `APP_KEY`. Do not reseed. For a new company on this path, follow [Deploying for a New Company](#10-deploying-for-a-new-company). To move the same host onto Docker Compose, follow [How to cut over a live host to Docker](../README.md#how-to-cut-over-a-live-host-to-docker).
+Use this when the company already runs on host PHP, nginx, cron `schedule:run`, and supervisor `queue:work`, and you are pulling a new release. This is not a new-company install. Keep `APP_KEY`. Do not reseed. For a new company on this path, follow [Deploying for a New Company](#10-deploying-for-a-new-company). For a new server on the GHCR deploy bundle (no host PHP), follow [Production: Docker images + `.env`](../README.md#production-docker-images--env).
 
 1. `git pull` the release on the host.
 

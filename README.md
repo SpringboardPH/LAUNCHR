@@ -4,156 +4,113 @@ LAUNCHR is an HRMS for small and medium enterprises. It covers employees, attend
 
 Modules, roles, and payroll rules are in [Technical Documentation](docs/TECHNICAL_DOCUMENTATION.md).
 
-## Two ways to run it
+## Production: Docker images + `.env`
 
-Docker Compose is documented below. Standalone PHP, Node, MySQL, nginx, cron, and supervisor are in [Technical Documentation section 10](docs/TECHNICAL_DOCUMENTATION.md#10-deploying-for-a-new-company). Neither path is deprecated.
+On the server you need Docker Engine with the Compose plugin, an external MySQL, and a sibling Caddy (or other proxy) on a shared Docker network. You do **not** clone this repo onto the server.
 
-Standalone still needs PHP 8.3, Composer, MySQL, Node 20, and a mailer on the host. Docker does not replace that install.
+Object storage / CDN (for example DigitalOcean Spaces) is not wired yet. Uploads persist in the Compose volume `php_storage`.
 
-## How to run with Docker Compose
-
-You need Docker Compose v2 and a copy of this repo.
-
-### 1. Create `.env`
+### 1. Create the proxy network (once)
 
 ```bash
+docker network create proxy
+```
+
+Use another name if your Caddy stack already has one. Put that name in `PROXY_NETWORK` below.
+
+### 2. Fetch the deploy bundle
+
+Pick a released tag (example `v1.2.3`) that published images to GHCR. Copy only these two files into an empty directory on the server (for example `/opt/launchr`):
+
+```bash
+TAG=v1.2.3
+mkdir -p /opt/launchr && cd /opt/launchr
+curl -fsSL -o compose.yaml \
+  "https://raw.githubusercontent.com/SpringboardPH/LAUNCHR/${TAG}/deploy/compose.yaml"
+curl -fsSL -o .env.example \
+  "https://raw.githubusercontent.com/SpringboardPH/LAUNCHR/${TAG}/deploy/.env.example"
 cp .env.example .env
 ```
 
-Set `APP_KEY`. Do not leave it empty.
+### 3. Fill `.env`
+
+Required:
+
+- `COMPOSE_PROJECT_NAME=launchr` (keeps volume names stable)
+- `IMAGE_TAG` = the same release tag (pin a real tag; do not rely on floating `latest` in production)
+- `PROXY_NETWORK` = the Docker network Caddy uses
+- `APP_KEY` — generate once and keep forever: `echo "base64:$(openssl rand -base64 32)"`
+- `APP_URL`, `FRONTEND_URL`, `SANCTUM_STATEFUL_DOMAINS` = the public HTTPS hostname Caddy serves
+- `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` — external MySQL only. Do not leave `DB_HOST` empty.
+- `MAIL_*` for real email (OTP and password-reset mail need a running queue worker, which this stack starts)
+
+### 4. Log in to GHCR and start
+
+Images are private. Create a GitHub PAT (or use a bot account) with `read:packages`, then:
 
 ```bash
-echo "base64:$(openssl rand -base64 32)"
+echo "$GHCR_TOKEN" | docker login ghcr.io -u YOUR_GITHUB_USER --password-stdin
+docker compose pull
+docker compose up -d
 ```
 
-Paste the printed value into `APP_KEY`.
+First boot runs a one-shot `migrate` service (`storage:link` + `migrate --force`). It does not seed. Never run `migrate:fresh` or `migrate --seed` against a live company.
 
-Set `APP_URL`, `FRONTEND_URL`, and `SANCTUM_STATEFUL_DOMAINS` to the origin browsers will use. For a published local port that is `http://localhost:8080`. Behind TLS on a real hostname, use `https://that-host`.
+This compose file publishes **no host ports**. Reachability is only on `PROXY_NETWORK`.
 
-Mail uses `MAIL_*` as written. There is no Mailpit service.
+### 5. Point Caddy at LAUNCHR
 
-`backend/.env` is for native PHP. Compose reads the root `.env` only.
-
-### 2. Choose MySQL
-
-Leave `DB_HOST` empty to start a MySQL 8 container named `mysql`. Data lives in the `mysql_data` volume.
-
-To use MySQL on the Docker host:
-
-```env
-DB_HOST=host.docker.internal
-DB_PORT=3306
-DB_DATABASE=launchr
-DB_USERNAME=root
-DB_PASSWORD=your-password
-```
-
-To use MySQL in another Compose project, set `DB_HOST` to that container's hostname. Attach a shared network with `PROXY_NETWORK` or `docker network connect`. This repo does not assume a network name.
-
-### 3. Start the stack
-
-First boot runs `php artisan migrate --force` only. It does not seed. Seed later with `docker compose exec php php artisan db:seed` or `db:seed --class=DemoSeeder`. See `backend/database/seeders/DatabaseSeeder.php` before you seed an admin user.
-
-Local HTTP on port 8080 (pick another port if 8080 is already in use):
-
-```bash
-APP_PORT=8080 ./scripts/compose.sh up --build
-```
-
-Open `http://localhost:8080`. The nginx service `web` serves the SPA and `/api` on one origin. This stack does not publish ports 80 or 443.
-
-To publish nothing, unset `APP_PORT` in `.env`. Then only an attached proxy can reach `web:80`.
-
-Production images (no Vite):
-
-```bash
-COMPOSE_MODE=prod APP_PORT=8080 ./scripts/compose.sh up --build
-```
-
-Or pass files yourself:
-
-```bash
-./scripts/compose.sh -f compose.yaml -f compose.prod.yaml up --build
-```
-
-`scripts/compose.sh` still adds publish and proxy overlays from env when you pass `-f`.
-
-### 4. Attach an existing TLS proxy
-
-Set `PROXY_NETWORK` to the existing Docker network name. Let's Encrypt stays on that proxy. Point the hostname at service `web` port 80.
-
-Caddy:
+Caddy must join the same Docker network (`PROXY_NETWORK`). Proxy to the alias `launchr-web` on port 80:
 
 ```caddy
 hr.example.com {
-    reverse_proxy web:80
+    reverse_proxy launchr-web:80
 }
 ```
 
-Traefik should route `Host(hr.example.com)` to `http://web:80`.
+Caddy owns 80/443 and TLS. LAUNCHR’s nginx stays internal.
 
-### 5. Vite HMR in the dev overlay
-
-The default overlay bind-mounts `backend/` and `frontend/` and runs Vite behind nginx. If the browser uses `APP_PORT` over HTTP, keep `VITE_HMR_PROTOCOL=ws` and `VITE_HMR_CLIENT_PORT` equal to `APP_PORT`.
-
-If the browser uses HTTPS on the existing proxy:
-
-```env
-VITE_HMR_PROTOCOL=wss
-VITE_HMR_CLIENT_PORT=443
-```
-
-## How to cut over a live host to Docker
-
-Use this when LAUNCHR already runs on host PHP, nginx, MySQL, cron `schedule:run`, and supervisor `queue:work`. The goal is `COMPOSE_MODE=prod` without wiping data. For a first-time Compose boot, stay with [How to run with Docker Compose](#how-to-run-with-docker-compose). To keep the host PHP path and only pull a new release, follow [How to update a live standalone host](docs/TECHNICAL_DOCUMENTATION.md#11-how-to-update-a-live-standalone-host).
-
-1. Dump the live database. Copy `backend/storage`. Copy `backend/public/system_logo_*` and `backend/public/payroll_template_*`.
-
-2. Keep the host MySQL. Set `DB_HOST=host.docker.internal`, or the existing database hostname. Do not leave `DB_HOST` empty. An empty `DB_HOST` starts a new MySQL container with an empty volume.
-
-3. Copy `APP_KEY` and `MAIL_*` from `backend/.env` into the root `.env`. Do not run `php artisan key:generate`. Do not invent a new `APP_KEY`. Existing Sanctum tokens and encrypted rows use the current key.
-
-4. Set `APP_URL`, `FRONTEND_URL`, and `SANCTUM_STATEFUL_DOMAINS` to the existing public HTTPS origin.
-
-5. Set `COMPOSE_MODE=prod`. Unset `APP_PORT`. Set `PROXY_NETWORK` to the existing proxy Docker network. Point Caddy or Traefik at `web:80`. This stack does not publish ports 80 or 443.
-
-6. Start Compose so the `php_storage` volume exists.
-
-   ```bash
-   COMPOSE_MODE=prod ./scripts/compose.sh up --build -d
-   ```
-
-   `compose.prod.yaml` mounts an empty named volume `php_storage` at `/var/www/backend/storage`. Without an import, DTRs and other files under host `backend/storage` disappear from the container. The prod image also does not see host `backend/public/`, so copy logos and payroll templates into `storage/app/public`.
-
-   ```bash
-   HOST_STORAGE=/var/www/launchr-hr/backend/storage \
-     HOST_PUBLIC=/var/www/launchr-hr/backend/public \
-     COMPOSE_MODE=prod ./scripts/import-host-storage.sh
-   ```
-
-7. Stop the host crontab `schedule:run` and the host supervisor `queue:work` before you leave the containers running. Two schedulers double `attendance:auto-clock-out` and `attendance:mark-absent`.
-
-8. Confirm the php entrypoint ran `php artisan migrate --force` only. Never run `migrate:fresh`. Never run `migrate --seed`.
-
-9. Smoke-test `GET /up`, a login, one clock-in, and one queued email.
-
-## What `scripts/compose.sh` does
-
-It loads root `.env`, then:
-
-- enables `--profile mysql` when `DB_HOST` is empty and sets `DB_HOST=mysql`
-- adds `compose.publish.yaml` when `APP_PORT` is set
-- adds `compose.proxy.yaml` when `PROXY_NETWORK` is set
-- uses `compose.dev.yaml` unless `COMPOSE_MODE=prod` or you pass `-f`
-
-Do not start with raw `docker compose up` if you want those rules.
-
-## Native commands (unchanged)
-
-From `backend/`:
+Smoke-test from another container on that network:
 
 ```bash
-composer run dev
+docker run --rm --network proxy curlimages/curl:8.5.0 -sfS http://launchr-web/up
 ```
 
-That still starts `php artisan serve` on port 8000, the queue worker, and Vite on port 5173.
+### 6. Upgrade
+
+Set `IMAGE_TAG` to the new release tag, refresh `compose.yaml` from that tag if it changed, then:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+The `migrate` service runs again on recreate (idempotent). Keep `APP_KEY` and the `php_storage` volume.
+
+Scale later with `docker compose up -d --scale php=N` or `--scale queue=N`. Keep **scheduler at 1**.
+
+---
+
+## Local development
+
+### Docker Compose (repo checkout)
+
+For day-to-day work from a clone, use the root compose files and `scripts/compose.sh` (dev bind mounts, optional bundled MySQL when `DB_HOST` is empty, optional `APP_PORT` publish). That path is for developers, not the production server layout above.
+
+```bash
+cp .env.example .env
+# set APP_KEY; leave DB_HOST empty for bundled MySQL, or point at a host DB
+APP_PORT=8080 ./scripts/compose.sh up --build
+```
+
+`COMPOSE_MODE=prod` still builds local `compose.prod.yaml` images for experiments. Production hosts should use [`deploy/compose.yaml`](deploy/compose.yaml) and GHCR pulls instead.
+
+Legacy host cutover (importing an existing `backend/storage` tree into `php_storage`) remains in [`scripts/import-host-storage.sh`](scripts/import-host-storage.sh). Prefer a fresh external DB + the deploy bundle for new servers.
+
+### Native PHP / Node
+
+Standalone PHP, Node, MySQL, nginx, cron, and supervisor are in [Technical Documentation section 10](docs/TECHNICAL_DOCUMENTATION.md#10-deploying-for-a-new-company). Updating a live standalone host is [section 11](docs/TECHNICAL_DOCUMENTATION.md#11-how-to-update-a-live-standalone-host).
+
+```bash
+cd backend && composer run dev
+```
