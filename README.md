@@ -97,22 +97,16 @@ The `migrate` service runs again on recreate (idempotent). Keep `APP_KEY` and th
 
 Scale later with `docker compose up -d --scale php=N` or `--scale queue=N`. Keep **scheduler at 1**.
 
-### 7. After merge: publish images, then boot
+### 7. Publish path: merge to `main`
 
-Merging this branch into `development` does **not** publish GHCR packages. Images appear only after:
+Pushing (or merging) to **`main`** runs [Publish Docker images](.github/workflows/docker-publish.yml) and pushes `ghcr.io/springboardph/launchr-web` and `launchr-php` with tags `latest` and `sha-<short>`. Version tags (`v*`) and Actions `workflow_dispatch` still publish as well.
 
-1. Set GHCR package visibility for `launchr-web` and `launchr-php` (org settings; keep private unless you intend public pulls).
-2. Publish with a version tag or Actions `workflow_dispatch` on [Publish Docker images](.github/workflows/docker-publish.yml):
-
-```bash
-git tag vX.Y.Z
-git push origin vX.Y.Z
-```
-
-3. On the server, set `IMAGE_TAG=vX.Y.Z`, `docker login ghcr.io`, then `docker compose pull && up -d`.
+1. Set GHCR package visibility for both packages once (org settings; keep private unless you intend public pulls).
+2. Merge the release into `main`. Wait for the workflow to finish green.
+3. On the server, set `IMAGE_TAG=latest` (or a `sha-…` / `v…` pin), `docker login ghcr.io`, then `docker compose pull && up -d`.
 4. Smoke from `PROXY_NETWORK`: `curl -sfS http://launchr-web/up` must return 200 before pointing DNS/TLS at Caddy.
 
-`PROXY_NETWORK` isolation is operational policy, not enforced by this compose file. Do not attach untrusted containers to that network.
+Merging only to `development` does **not** publish images. `PROXY_NETWORK` isolation is operational policy, not enforced by this compose file. Do not attach untrusted containers to that network.
 
 ---
 
