@@ -2,12 +2,8 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { PageHeader, FormField, ConfirmModal, AlertModal, Spinner } from '../../components/ui/index.jsx'
 import GeofenceMapPreview from '../../components/GeofenceMapPreview.jsx'
-import { adminSettingsKeys, getAdminSettings, updateAdminSetting, uploadLogo, deleteLogo, uploadPayrollTemplate, getLogos, getSystemClock, systemClockKeys, attendanceKeys, leaveKeys, employeeLeaveBalanceKeys, themeColorKeys, systemConfigKeys, geofenceConfigKeys } from '../../api/queries'
+import { adminSettingsKeys, getAdminSettings, updateAdminSetting, setAdminSystemClock, resetAdminSystemClock, uploadLogo, deleteLogo, uploadPayrollTemplate, getLogos, getSystemClock, systemClockKeys, attendanceKeys, leaveKeys, employeeLeaveBalanceKeys, themeColorKeys, systemConfigKeys, geofenceConfigKeys } from '../../api/queries'
 import { Clock, Calendar, Save, RotateCcw, Zap, Palette, Monitor, Upload, Image as ImageIcon, Check, FileSpreadsheet, Trash2, FileText, MapPin, Plus, LocateFixed } from 'lucide-react'
-
-const formatDateForInput = (date) => date.toLocaleDateString('en-CA')
-
-const formatTimeForInput = (date) => date.toTimeString().split(' ')[0]
 
 const normalizeTimeValue = (timeValue) => {
   if (!timeValue) return ''
@@ -40,7 +36,6 @@ const WEEKDAYS = [
 // Normalize the server settings array into the flat set of editable values the
 // form holds. Used both to populate the form and to compute the clean baseline.
 const settingsToValues = (settings) => {
-  const now = new Date()
   const find = (k) => settings.find(s => s.key === k)?.value
   const asBool = (k, def = false) => {
     const v = find(k)
@@ -52,8 +47,9 @@ const settingsToValues = (settings) => {
     return typeof v === 'string' ? v : JSON.stringify(v, null, 2)
   }
   return {
-    date: find('system_date') || formatDateForInput(now),
-    time: normalizeTimeValue(find('system_time') || formatTimeForInput(now)),
+    // Empty means wall clock — do not seed from browser now (that re-enabled virtual mode on Save).
+    date: find('system_date') || '',
+    time: normalizeTimeValue(find('system_time') || ''),
     absentMarkingTime: (find('absent_marking_time') || '23:59').substring(0, 5),
     systemName: find('system_name') || 'LAUNCHR',
     systemLogo: find('system_logo') || 'launchr_black.svg',
@@ -138,7 +134,8 @@ export default function SystemSettingsPage() {
   const [confirmConfig, setConfirmConfig] = useState({ open: false, onConfirm: () => {}, message: '', title: '', type: 'info' })
   const [alertConfig, setAlertConfig] = useState({ open: false, title: '', message: '', type: 'error' })
   const baselineRef = useRef(null)
-  const clockSeededRef = useRef(false)
+  const persistedClockRef = useRef({ date: '', time: '' })
+  const [clockEdited, setClockEdited] = useState(false)
 
   const { data: settings = [], isLoading } = useQuery({
     queryKey: adminSettingsKeys.all,
@@ -149,6 +146,9 @@ export default function SystemSettingsPage() {
     queryKey: systemClockKeys.all,
     queryFn: getSystemClock,
   })
+
+  const virtualClockAllowed = systemClock?.virtual_clock_allowed !== false
+  const overrideActive = !!systemClock?.override_active
 
   const { data: availableLogos = [] } = useQuery({
     queryKey: ['admin', 'logos'],
@@ -185,24 +185,23 @@ export default function SystemSettingsPage() {
   useEffect(() => {
     if (settings.length === 0) return
     const v = settingsToValues(settings)
+    persistedClockRef.current = { date: v.date, time: v.time }
+    setClockEdited(false)
     applyValues(v)
     baselineRef.current = snapshotOf({ ...v, hasNewLogo: false, hasNewTemplate: false })
   }, [settings]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Live SystemClock advances past the stored system_time baseline; seed once.
+  // Preview live SystemClock in the inputs when the admin has not edited them.
+  // Persisted empty values stay in the dirty baseline so preview does not mark dirty.
   useEffect(() => {
-    if (clockSeededRef.current) return
+    if (clockEdited) return
     if (settings.length === 0) return
     if (!systemClock?.date || !systemClock?.time) return
-    clockSeededRef.current = true
-    const next = {
+    setDateTime({
       date: systemClock.date,
       time: normalizeTimeValue(systemClock.time),
-    }
-    setDateTime(next)
-    const v = { ...settingsToValues(settings), ...next }
-    baselineRef.current = snapshotOf({ ...v, hasNewLogo: false, hasNewTemplate: false })
-  }, [settings, systemClock])
+    })
+  }, [settings, systemClock, clockEdited])
 
   const uploadLogoMutation = useMutation({
     mutationFn: uploadLogo,
@@ -238,10 +237,14 @@ export default function SystemSettingsPage() {
   })
 
   const updateSettingMutation = useMutation({
-    mutationFn: async ({ date, time, autoClockOut, requireLoginOtp, absentMarkingTime, sssTable, withholdingTable, themeColor, systemName, systemLogo, payrollTemplate, dtrPageEnabled, dtrUploadFrequency, dtrPerEmployeeRestriction }) => {
-      const normalizedTime = normalizeTimeValue(time)
-      await updateAdminSetting('system_date', date, 'Virtual system date for simulation', 'string')
-      await updateAdminSetting('system_time', normalizedTime, 'Virtual system time for simulation', 'string')
+    mutationFn: async ({ autoClockOut, requireLoginOtp, absentMarkingTime, sssTable, withholdingTable, themeColor, systemName, systemLogo, payrollTemplate, dtrPageEnabled, dtrUploadFrequency, dtrPerEmployeeRestriction, saveClock, date, time }) => {
+      if (saveClock) {
+        if (!virtualClockAllowed) {
+          throw new Error('Virtual system clock is disabled in this environment.')
+        }
+        await setAdminSystemClock({ date, time: normalizeTimeValue(time) })
+      }
+
       await updateAdminSetting('auto_clock_out_enabled', autoClockOut, 'Whether automatic clock-out is enabled', 'boolean')
       await updateAdminSetting('login_otp_required', requireLoginOtp, 'Whether an email OTP is required to log in', 'boolean')
       await updateAdminSetting('absent_marking_time', absentMarkingTime, 'Time when the system automatically marks employees as absent', 'string')
@@ -305,8 +308,7 @@ export default function SystemSettingsPage() {
       )
     },
     onSuccess: async () => {
-      // Invalidate settings, system clock, AND all attendance queries so
-      // the attendance clock page immediately reflects the new virtual time.
+      setClockEdited(false)
       await Promise.all([
         qc.invalidateQueries({ queryKey: adminSettingsKeys.all }),
         qc.invalidateQueries({ queryKey: systemClockKeys.all }),
@@ -325,7 +327,36 @@ export default function SystemSettingsPage() {
         qc.refetchQueries({ queryKey: themeColorKeys.all, type: 'active' }),
         qc.refetchQueries({ queryKey: systemConfigKeys.all, type: 'active' }),
       ])
-    }
+    },
+    onError: (error) => {
+      setAlertConfig({
+        open: true,
+        title: 'Error',
+        message: error?.response?.data?.message || error?.message || 'Failed to save settings',
+        type: 'error',
+      })
+    },
+  })
+
+  const resetClockMutation = useMutation({
+    mutationFn: resetAdminSystemClock,
+    onSuccess: async () => {
+      setClockEdited(false)
+      persistedClockRef.current = { date: '', time: '' }
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: adminSettingsKeys.all }),
+        qc.invalidateQueries({ queryKey: systemClockKeys.all }),
+        qc.invalidateQueries({ queryKey: attendanceKeys.all }),
+      ])
+    },
+    onError: (error) => {
+      setAlertConfig({
+        open: true,
+        title: 'Error',
+        message: error?.response?.data?.message || 'Failed to reset system clock',
+        type: 'error',
+      })
+    },
   })
 
   const handleFileChange = (e) => {
@@ -348,12 +379,18 @@ export default function SystemSettingsPage() {
   }
 
   const handleSave = () => {
+    const saveClock = clockEdited && !!(dateTime.date && dateTime.time)
     setConfirmConfig({
       open: true,
       title: 'Save System Settings',
       message: 'Are you sure you want to update the settings? This may affect attendance records and payroll calculations.',
       type: 'brand',
-      onConfirm: () => updateSettingMutation.mutate({ ...dateTime, autoClockOut, requireLoginOtp, absentMarkingTime, sssTable, withholdingTable, themeColor, systemName, systemLogo, payrollTemplate, dtrPageEnabled, dtrUploadFrequency, dtrPerEmployeeRestriction })
+      onConfirm: () => updateSettingMutation.mutate({
+        autoClockOut, requireLoginOtp, absentMarkingTime, sssTable, withholdingTable,
+        themeColor, systemName, systemLogo, payrollTemplate, dtrPageEnabled,
+        dtrUploadFrequency, dtrPerEmployeeRestriction,
+        saveClock, date: dateTime.date, time: dateTime.time,
+      }),
     })
   }
 
@@ -363,7 +400,15 @@ export default function SystemSettingsPage() {
       title: 'Discard Changes',
       message: 'Are you sure you want to discard your changes and reset to the last saved settings?',
       type: 'warning',
-      onConfirm: () => applyValues(settingsToValues(settings)),
+      onConfirm: () => {
+        setClockEdited(false)
+        const v = settingsToValues(settings)
+        persistedClockRef.current = { date: v.date, time: v.time }
+        applyValues(v)
+        if (systemClock?.date && systemClock?.time && !(v.date && v.time)) {
+          setDateTime({ date: systemClock.date, time: normalizeTimeValue(systemClock.time) })
+        }
+      },
     })
   }
 
@@ -399,22 +444,13 @@ export default function SystemSettingsPage() {
     )
   }
 
-  const handleSetCurrent = () => {
+  const handleResetClock = () => {
     setConfirmConfig({
       open: true,
-      title: 'Set to Current Time',
-      message: 'Are you sure you want to set the system date and time to your current local time? This will save immediately.',
-      type: 'info',
-      onConfirm: () => {
-        // Capture the time at the exact moment the user confirms
-        const now = new Date()
-        const date = formatDateForInput(now)
-        const time = formatTimeForInput(now)
-        // Update form state so inputs reflect it
-        setDateTime({ date, time })
-        // Immediately persist — no need to click Save separately
-        updateSettingMutation.mutate({ date, time, autoClockOut, requireLoginOtp, absentMarkingTime, sssTable, withholdingTable, themeColor, systemName, systemLogo, payrollTemplate, dtrPageEnabled, dtrUploadFrequency, dtrPerEmployeeRestriction })
-      }
+      title: 'Reset to Real Time',
+      message: 'Clear the virtual system clock and use the real wall clock for attendance and payroll? This saves immediately.',
+      type: 'warning',
+      onConfirm: () => resetClockMutation.mutate(),
     })
   }
 
@@ -445,9 +481,10 @@ export default function SystemSettingsPage() {
     )
   }, [payrollFrequency, p1Start, p1End, p2Start, p2End, pMonthlyStart, pMonthlyEnd])
 
-  // Derived unsaved-changes flag: current form values vs the baseline captured on load.
+  // Clock preview from live SystemClock must not dirty the form; use persisted values unless edited.
+  const snapshotClock = clockEdited ? dateTime : persistedClockRef.current
   const currentSnapshot = snapshotOf({
-    date: dateTime.date, time: dateTime.time, absentMarkingTime,
+    date: snapshotClock.date, time: snapshotClock.time, absentMarkingTime,
     systemName, systemLogo, payrollTemplate, autoClockOut, requireLoginOtp,
     dtrPageEnabled, dtrUploadFrequency, dtrPerEmployeeRestriction, dtrCutoff1Day, dtrCutoff2Day,
     sssTable, withholdingTable, themeColor, payrollFrequency,
@@ -512,8 +549,9 @@ export default function SystemSettingsPage() {
           ]},
           { heading: 'Date & Time (Virtual Clock)', items: [
             'Override the system clock used by all attendance and payroll calculations — useful for testing date-sensitive features.',
-            'Click "Set Current Date/Time" to instantly sync back to real time. This saves immediately.',
-            'Always click Save Settings after making any other changes on this page.',
+            'Edit the date/time fields and Save Settings to enable a virtual clock. Unrelated saves do not touch the clock.',
+            'Click "Reset to Real Time" to clear the override and use the wall clock. This saves immediately.',
+            'In production, virtual clock requires ALLOW_VIRTUAL_SYSTEM_CLOCK=true; Reset always remains available.',
           ]},
         ]}
       />
@@ -1256,7 +1294,12 @@ export default function SystemSettingsPage() {
               </div>
               <div>
                 <h2 className="text-sm font-semibold text-gray-900">Date and Time Configuration</h2>
-                <p className="text-xs text-gray-500 mt-0.5">Adjust the virtual system clock used for testing and simulations.</p>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {overrideActive
+                    ? 'Virtual system clock is active.'
+                    : 'Using real wall clock. Edit and Save to enable a virtual override.'}
+                  {!virtualClockAllowed && ' Virtual overrides are disabled in this environment.'}
+                </p>
               </div>
             </div>
           </div>
@@ -1269,8 +1312,12 @@ export default function SystemSettingsPage() {
                   <input
                     type="date"
                     value={dateTime.date}
-                    onChange={(e) => setDateTime(prev => ({ ...prev, date: e.target.value }))}
-                    className="input pl-11 h-11"
+                    disabled={!virtualClockAllowed}
+                    onChange={(e) => {
+                      setClockEdited(true)
+                      setDateTime(prev => ({ ...prev, date: e.target.value }))
+                    }}
+                    className="input pl-11 h-11 disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                 </div>
               </FormField>
@@ -1282,8 +1329,12 @@ export default function SystemSettingsPage() {
                     type="time"
                     step="1"
                     value={dateTime.time}
-                    onChange={(e) => setDateTime(prev => ({ ...prev, time: e.target.value }))}
-                    className="input pl-11 h-11"
+                    disabled={!virtualClockAllowed}
+                    onChange={(e) => {
+                      setClockEdited(true)
+                      setDateTime(prev => ({ ...prev, time: e.target.value }))
+                    }}
+                    className="input pl-11 h-11 disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                 </div>
               </FormField>
@@ -1295,11 +1346,14 @@ export default function SystemSettingsPage() {
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
             <button
               type="button"
-              onClick={handleSetCurrent}
+              onClick={handleResetClock}
+              disabled={resetClockMutation.isPending}
               className="btn-ghost text-brand-600 hover:bg-brand-50 flex items-center gap-2 px-4 py-2.5"
             >
               <Zap size={18} />
-              <span className="font-semibold">Set Current Date/Time</span>
+              <span className="font-semibold">
+                {resetClockMutation.isPending ? 'Resetting...' : 'Reset to Real Time'}
+              </span>
             </button>
 
             <div className="flex items-center gap-3 w-full sm:w-auto">
@@ -1334,9 +1388,8 @@ export default function SystemSettingsPage() {
           <div className="text-sm">
             <p className="font-semibold text-amber-900">Developer Note</p>
             <p className="text-amber-800 mt-1 leading-relaxed">
-              These settings override the global system time for all attendance and payroll calculations. 
-              Changing these values may result in data inconsistency if not handled carefully.
-              ALWAYS use the "Set Current Date/Time" button to sync with real time AFTER making changes, to ensure all dependent data is recalculated correctly.
+              Virtual clock overrides attendance and payroll time. Saving other settings does not enable it.
+              Use Reset to Real Time to clear any leftover override after demos or cutover.
             </p>
           </div>
         </div>

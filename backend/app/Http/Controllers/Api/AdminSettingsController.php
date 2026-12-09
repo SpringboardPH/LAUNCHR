@@ -43,7 +43,71 @@ class AdminSettingsController extends Controller
                 'time_hhmm' => $now->format('H:i'),
                 'day_of_week' => $now->dayOfWeek,  // 0 = Sunday
                 'minutes_since_midnight' => $now->hour * 60 + $now->minute,
+                'virtual_clock_allowed' => SystemClock::virtualClockAllowed(),
+                'override_active' => SystemClock::overrideActive(),
             ],
+        ]);
+    }
+
+    /**
+     * Atomically set the virtual system clock (date + time + UTC anchor).
+     */
+    public function setSystemClock(Request $request)
+    {
+        if (! SystemClock::virtualClockAllowed()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Virtual system clock is disabled in this environment. Set ALLOW_VIRTUAL_SYSTEM_CLOCK=true to enable.',
+            ], 403);
+        }
+
+        $request->validate([
+            'date' => 'required|date_format:Y-m-d',
+            'time' => ['required', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+        ]);
+
+        $time = $request->input('time');
+        if (strlen($time) === 5) {
+            $time .= ':00';
+        }
+
+        SystemClock::applyOverride($request->input('date'), $time);
+
+        $now = SystemClock::now();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'datetime' => $now->format('Y-m-d\TH:i:s'),
+                'date' => $now->toDateString(),
+                'time' => $now->format('H:i:s'),
+                'virtual_clock_allowed' => SystemClock::virtualClockAllowed(),
+                'override_active' => SystemClock::overrideActive(),
+            ],
+            'message' => 'Virtual system clock updated',
+        ]);
+    }
+
+    /**
+     * Clear virtual clock overrides and return to wall clock.
+     * Always allowed so production cutovers can clear leftover demo settings.
+     */
+    public function resetSystemClock()
+    {
+        SystemClock::applyOverride(null, null);
+
+        $now = SystemClock::now();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'datetime' => $now->format('Y-m-d\TH:i:s'),
+                'date' => $now->toDateString(),
+                'time' => $now->format('H:i:s'),
+                'virtual_clock_allowed' => SystemClock::virtualClockAllowed(),
+                'override_active' => SystemClock::overrideActive(),
+            ],
+            'message' => 'Virtual system clock cleared; using wall clock',
         ]);
     }
 
@@ -96,6 +160,13 @@ class AdminSettingsController extends Controller
 
     public function update(Request $request, string $key)
     {
+        if (in_array($key, ['system_date', 'system_time', 'system_clock_anchored_at'], true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Use PUT/DELETE /api/admin/settings/system-clock to change the virtual clock.',
+            ], 400);
+        }
+
         $request->validate([
             'value' => 'required',
             'description' => 'nullable|string',

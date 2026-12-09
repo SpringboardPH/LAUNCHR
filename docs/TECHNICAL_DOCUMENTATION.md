@@ -200,12 +200,15 @@ An **Employee Schedule** assigns a template to an employee for a date range. Whe
 
 ### 6.3 Virtual System Clock
 
-`backend/app/Helpers/SystemClock.php` is a singleton that replaces `Carbon::now()` everywhere in the system.
+`backend/app/Helpers/SystemClock.php` replaces `Carbon::now()` everywhere in the system.
 
-- Admins set `system_date` and `system_time` in system settings
-- The clock advances forward from the saved baseline using real elapsed seconds (so it keeps ticking after being set)
-- Setting neither → falls back to real wall-clock time
-- Setting only `system_date` → uses that date with real current time
+- Admins set overrides via `PUT /api/admin/settings/system-clock` (atomic `system_date`, `system_time`, and `system_clock_anchored_at` UTC ISO-8601). Clear with `DELETE` (Reset to Real Time).
+- The clock advances from that baseline by real elapsed seconds since the UTC anchor (not Eloquent `updated_at`).
+- Empty date or time, or a missing/invalid anchor → real wall-clock time (and a one-time log for missing anchor).
+- Production (`APP_ENV=production`) ignores overrides unless `ALLOW_VIRTUAL_SYSTEM_CLOCK=true`. Reset (clear) always works.
+- `SystemClock::clearCache()` runs after apply/reset so the same PHP process sees the change; queue/scheduler on older builds without clearCache still need a restart after a DB-only clear.
+
+**Cutover checklist:** clear `system_date`, `system_time`, and `system_clock_anchored_at`; confirm `SystemClock::now()` ≈ `Asia/Manila` wall clock within 1s.
 
 Used in: attendance clock-in/out, absentee generation, leave balance checks, dashboard summaries.
 
@@ -316,8 +319,9 @@ Payroll frequency is configurable via the `payroll_frequency` system setting (`s
 | `payroll_period2_end_day` | `10` | Semi-monthly: end day of second period (cross-month when end < start) |
 | `payroll_monthly_start_day` | `1` | Monthly: start day of the payroll period |
 | `payroll_monthly_end_day` | `31` | Monthly: end day of the payroll period (31 = end of month) |
-| `system_date` | *(unset)* | Virtual system date override (YYYY-MM-DD) |
-| `system_time` | *(unset)* | Virtual system time override (HH:MM:SS) |
+| `system_date` | *(unset / empty)* | Virtual system date override (YYYY-MM-DD); empty = wall clock |
+| `system_time` | *(unset / empty)* | Virtual system time override (HH:MM:SS); empty = wall clock |
+| `system_clock_anchored_at` | *(unset / empty)* | UTC ISO-8601 anchor written with date/time; required for virtual mode |
 
 ---
 
@@ -730,7 +734,7 @@ Use this when the company already runs on host PHP, nginx, cron `schedule:run`, 
 - For bulk past-date corrections: use the "Mark Absent" function for a specific date
 
 ### Virtual Clock (Testing / Demo)
-Admin can set `system_date` and `system_time` in System Settings to simulate any date. The system will behave as if it is that date — useful for testing future leave cycles or demonstrating the system to clients. Clear these settings to return to real time.
+Admin can edit date/time in System Settings and Save to simulate any moment (local/dev, or production with `ALLOW_VIRTUAL_SYSTEM_CLOCK=true`). Use **Reset to Real Time** to clear the override after demos or customer cutover. Do not rely on saving unrelated settings to “sync” the clock.
 
 ---
 
