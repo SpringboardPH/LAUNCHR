@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Helpers\SystemClock;
 use App\Models\Employee;
 use App\Models\Payroll;
-use App\Models\SystemSettings;
 use App\Models\ThirteenthMonth;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -19,10 +18,7 @@ class ThirteenthMonthBaseTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        SystemSettings::set('system_date', '2026-12-31');
-        SystemSettings::set('system_time', '08:00:00');
-        $cache = new \ReflectionProperty(SystemClock::class, 'settingsCache');
-        $cache->setValue(null, null);
+        SystemClock::applyOverride('2026-12-31', '08:00:00');
     }
 
     private function employee(string $code, string $rateType): Employee
