@@ -276,6 +276,12 @@ export const getSystemConfig = () =>
 export const updateAdminSetting = (key, value, description, type = 'string') =>
   api.put(`/admin/settings/${key}`, { value, description, type }).then(r => r.data)
 
+export const setAdminSystemClock = ({ date, time }) =>
+  api.put('/admin/settings/system-clock', { date, time }).then(r => r.data)
+
+export const resetAdminSystemClock = () =>
+  api.delete('/admin/settings/system-clock').then(r => r.data)
+
 export const uploadLogo = (file) => {
   const formData = new FormData()
   formData.append('logo', file)

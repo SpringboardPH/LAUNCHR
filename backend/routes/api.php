@@ -135,6 +135,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/logo/{filename}', [AdminSettingsController::class, 'deleteLogo'])->middleware('role:admin');
         Route::post('/payroll-template', [AdminSettingsController::class, 'uploadPayrollTemplate'])->middleware('role:admin');
         Route::get('/logos', [AdminSettingsController::class, 'listLogos'])->middleware('role:admin');
+        Route::put('/system-clock', [AdminSettingsController::class, 'setSystemClock'])->middleware('role:admin');
+        Route::delete('/system-clock', [AdminSettingsController::class, 'resetSystemClock'])->middleware('role:admin');
         Route::get('/{key}', [AdminSettingsController::class, 'show'])->middleware('role:admin,hr,accounting');
         Route::put('/{key}', [AdminSettingsController::class, 'update'])->middleware('role:admin');
     });
