@@ -819,10 +819,7 @@ class PayrollController extends Controller
                     $normalized[$key] = $value;
                 }
             }
-            $data['deductions'] = StatutoryStamp::keepStoredShares(
-                is_array($payroll->deductions) ? $payroll->deductions : [],
-                $normalized,
-            );
+            $data['deductions'] = $normalized;
         }
 
         $payroll->fill($data);

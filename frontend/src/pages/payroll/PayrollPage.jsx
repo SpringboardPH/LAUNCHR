@@ -39,7 +39,6 @@ function splitAllowanceLines(allowances) {
 // (cash-advance repayments + any custom-typed deduction) is an "Other" deduction
 // that currently lumps into the single O36 total — we itemize these.
 const DEDICATED_DEDUCTIONS = ['Late', 'Undertime', 'Absent', 'Half Day', 'SSS EE Contribution', 'PhilHealth EE Contribution', 'Pag-IBIG EE Contribution', 'SSS Loan', 'Pag-IBIG Loan', 'Withholding Tax']
-const LOCKED_CONTRIBUTION_LABELS = new Set(['SSS EE Contribution', 'PhilHealth EE Contribution', 'Pag-IBIG EE Contribution'])
 
 // Custom-typed "Other" fields have editable labels; standard fields (Absent, SSS,
 // Cash Advance, etc.) show a fixed label — only their amount is editable. A blank
@@ -1543,6 +1542,9 @@ export default function PayrollPage() {
                         <option value="Absent">Absent</option>
                       )}
                       <option value="Half Day">Half Day</option>
+                      <option value="SSS EE Contribution">SSS EE Contribution</option>
+                      <option value="PhilHealth EE Contribution">PhilHealth EE Contribution</option>
+                      <option value="Pag-IBIG EE Contribution">Pag-IBIG EE Contribution</option>
                       <option value="SSS Loan">SSS Loan</option>
                       <option value="Pag-IBIG Loan">Pag-IBIG Loan</option>
                       <option value="Cash Advance">Cash Advance</option>
@@ -1567,21 +1569,15 @@ export default function PayrollPage() {
                             <span className="text-red-700 capitalize flex-1 mr-2">{item.label === 'Cash Advance/Others' ? 'Cash Advance' : (item.label || '').replace('_', ' ')}</span>
                           )}
                           <div className="flex items-center gap-2">
-                            {LOCKED_CONTRIBUTION_LABELS.has(item.label) ? (
-                              <span className="font-semibold text-red-700">₱{Number(item.amount).toLocaleString()}</span>
-                            ) : (
-                              <>
-                                <input
-                                  type="number"
-                                  className="w-20 text-right bg-transparent font-semibold focus:outline-none text-red-700"
-                                  value={item.amount}
-                                  onChange={(e) => handleFieldChange('deductions', idx, 'amount', e.target.value)}
-                                />
-                                <button onClick={() => handleRemoveField('deductions', idx)} className="text-red-400 hover:text-red-600">
-                                  <Plus size={14} className="rotate-45" />
-                                </button>
-                              </>
-                            )}
+                            <input
+                              type="number"
+                              className="w-20 text-right bg-transparent font-semibold focus:outline-none text-red-700"
+                              value={item.amount}
+                              onChange={(e) => handleFieldChange('deductions', idx, 'amount', e.target.value)}
+                            />
+                            <button onClick={() => handleRemoveField('deductions', idx)} className="text-red-400 hover:text-red-600">
+                              <Plus size={14} className="rotate-45" />
+                            </button>
                           </div>
                         </>
                       ) : (
