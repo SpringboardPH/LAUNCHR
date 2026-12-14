@@ -403,7 +403,7 @@ class DailyContributionBasisTest extends TestCase
         $this->assertEquals(20000.0, (float) $payroll->contribution_basis);
     }
 
-    public function test_patch_update_cannot_change_contribution_basis_or_share_amounts(): void
+    public function test_patch_update_can_edit_share_amounts_but_not_contribution_basis(): void
     {
         $employee = Employee::create([
             'employee_id' => 'EMP-BASIS-LOCK',
@@ -447,10 +447,11 @@ class DailyContributionBasisTest extends TestCase
 
         $payroll->refresh();
 
+        // contribution_basis is not fillable — generate-time stamp stays put.
         $this->assertEquals(2000.0, (float) $payroll->contribution_basis);
-        $this->assertEquals(50.0, (float) $payroll->deductions[StatutoryStamp::SSS_EE_LABEL]);
-        $this->assertEquals(125.0, (float) $payroll->deductions[StatutoryStamp::PHILHEALTH_EE_LABEL]);
-        $this->assertEquals(20.0, (float) $payroll->deductions[StatutoryStamp::PAGIBIG_EE_LABEL]);
+        $this->assertEquals(1.0, (float) $payroll->deductions[StatutoryStamp::SSS_EE_LABEL]);
+        $this->assertEquals(2.0, (float) $payroll->deductions[StatutoryStamp::PHILHEALTH_EE_LABEL]);
+        $this->assertEquals(3.0, (float) $payroll->deductions[StatutoryStamp::PAGIBIG_EE_LABEL]);
         $this->assertEquals(40.0, (float) $payroll->deductions['Late']);
     }
 
